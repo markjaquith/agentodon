@@ -99,7 +99,7 @@ def header(view, connected=True):
 	text = " ".join(labels)
 	if not connected:
 		text += "\nAgentodon disconnected · waiting to reconnect"
-	return text
+	return text + "\n "
 
 
 class Cache:

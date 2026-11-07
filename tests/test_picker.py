@@ -85,7 +85,8 @@ class PickerTests(unittest.TestCase):
 		text = header("attention")
 		for title in ("Attention", "Working", "All"):
 			self.assertIn(title, text)
-		self.assertNotIn("\n", text)
+		self.assertTrue(text.endswith("\n "))
+		self.assertEqual(len(text.splitlines()), 2)
 		self.assertNotIn("Ctrl-R", text)
 		self.assertNotIn("Tab/Shift-Tab", text)
 		self.assertIn("disconnected", header("attention", connected=False))
