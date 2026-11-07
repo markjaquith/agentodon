@@ -250,6 +250,74 @@ def window_for(view, block):
 	)
 
 
+def layout_rect(node, block):
+	"""Find a block's normalized rectangle, including within nested splits."""
+	if node.get("block_id") == block:
+		return node.get("rect", [0, 0, 1, 1])
+	if "split" in node:
+		return layout_rect(node["split"]["before"], block) or layout_rect(
+			node["split"]["after"], block
+		)
+	return None
+
+
+def picker_context(rex, session, window):
+	"""Resolve the window viewport and shell cwd without changing its focus."""
+	columns, lines, cwd = 100, 30, str(Path.home())
+	tiled = window["layers"][0]
+	terminals = [b for b in tiled["blocks"] if b.get("creator_name") == "com.superlogical.terminal"]
+	if not terminals:
+		return columns, lines, cwd
+	anchor = next(
+		(b for b in terminals if b["block_id"] == window.get("focused_block_id")),
+		terminals[0],
+	)
+	size = rex.run("block", "call", "-s", session, "-b", anchor["block_id"], "size")
+	area = layout_rect(tiled["layout"], anchor["block_id"]) or [0, 0, 1, 1]
+	columns, lines = size["columns"] / max(0.01, area[2]), size["rows"] / max(0.01, area[3])
+	focused = next(
+		(
+			b["block_id"]
+			for layer in window["layers"]
+			for b in layer["blocks"]
+			if b["block_id"] == window.get("focused_block_id")
+			and b.get("creator_name") == "com.superlogical.terminal"
+		),
+		anchor["block_id"],
+	)
+	process = rex.run("block", "call", "-s", session, "-b", focused, "process")
+	candidate = (process.get("foreground") or {}).get("cwd")
+	if candidate and Path(candidate).is_dir():
+		cwd = candidate
+	return columns, lines, cwd
+
+
+def picker_layout(session, client, fzf, cwd):
+	"""Build the terminal shell specification for a new picker layer."""
+	return {
+		"block": {
+			"flavor": "com.superlogical.terminal.shell",
+			"label": LABEL,
+			"options": {
+				"shell": "none",
+				"cwd": cwd,
+				"exit": {"on_completion": False},
+				"command": [
+					sys.executable,
+					str(HERE / "runtime.py"),
+					"picker-ui",
+					"--session",
+					session,
+					"--client",
+					client,
+					"--fzf",
+					fzf,
+				],
+			},
+		}
+	}
+
+
 def ready_snapshot(client, events=None):
 	snapshot = request(client, {"command": "inspect"})
 	stream = None
@@ -307,69 +375,14 @@ def open_picker(rex, session, client, block=None):
 						"block_id": b["block_id"],
 						"existing": True,
 					}
-		columns, lines, cwd = 100, 30, str(Path.home())
-		tiled = window["layers"][0]
-		terminals = [
-			b for b in tiled["blocks"] if b.get("creator_name") == "com.superlogical.terminal"
-		]
-		if terminals:
-			anchor = next(
-				(b for b in terminals if b["block_id"] == window.get("focused_block_id")),
-				terminals[0],
-			)
-			size = rex.run("block", "call", "-s", session, "-b", anchor["block_id"], "size")
-
-			def rect(node):
-				if node.get("block_id") == anchor["block_id"]:
-					return node.get("rect", [0, 0, 1, 1])
-				if "split" in node:
-					return rect(node["split"]["before"]) or rect(node["split"]["after"])
-				return None
-
-			area = rect(tiled["layout"]) or [0, 0, 1, 1]
-			columns, lines = size["columns"] / max(0.01, area[2]), size["rows"] / max(0.01, area[3])
-			focused = next(
-				(
-					b["block_id"]
-					for layer in window["layers"]
-					for b in layer["blocks"]
-					if b["block_id"] == window.get("focused_block_id")
-					and b.get("creator_name") == "com.superlogical.terminal"
-				),
-				anchor["block_id"],
-			)
-			process = rex.run("block", "call", "-s", session, "-b", focused, "process")
-			candidate = (process.get("foreground") or {}).get("cwd")
-			if candidate and Path(candidate).is_dir():
-				cwd = candidate
+		columns, lines, cwd = picker_context(rex, session, window)
 		created = rex.api(
 			"session.new_layer",
 			session=session,
 			window_id=window["window_id"],
 			bounds=popup_bounds(len(active.get("agents", [])), columns, lines),
 			focus=True,
-			layout={
-				"block": {
-					"flavor": "com.superlogical.terminal.shell",
-					"label": LABEL,
-					"options": {
-						"shell": "none",
-						"cwd": cwd,
-						"exit": {"on_completion": False},
-						"command": [
-							sys.executable,
-							str(HERE / "runtime.py"),
-							"picker-ui",
-							"--session",
-							session,
-							"--client",
-							client,
-							"--fzf",
-							fzf,
-						],
-					},
-				}
-			},
+			layout=picker_layout(session, client, fzf, cwd),
 		)
 		registry = load_registry(client)
 		registry["service_pid"] = active["pid"]
