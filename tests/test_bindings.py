@@ -1,0 +1,97 @@
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+LUA = shutil.which("luajit") or shutil.which("lua")
+ACTIONS = Path(__file__).resolve().parents[1] / "src/agentodon/actions.lua"
+HARNESS = '''
+local actions, bindings, registrations = {}, {}, 0
+rex = {
+	action = function(action)
+		assert(not actions[action.name], "duplicate action")
+		actions[action.name] = action
+		registrations = registrations + 1
+	end,
+	bind = function(key, action) bindings[key] = action end,
+	unbind = function(key, action)
+		if bindings[key] == action then bindings[key] = nil end
+	end,
+}
+local module = assert(loadfile(arg[1]))({module = true, python = "/configured/python", main = "/configured/runtime.py"})
+'''
+
+
+@unittest.skipUnless(LUA, "Lua or LuaJIT is required for binding tests")
+class BindingTests(unittest.TestCase):
+	def check_lua(self, code):
+		result = subprocess.run([LUA, "-", str(ACTIONS)], input=HARNESS + code, capture_output=True, text=True, timeout=10)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+	def test_module_is_lazy_and_setup_binds_defaults(self):
+		self.check_lua('''
+assert(registrations == 0 and next(bindings) == nil)
+module.setup()
+assert(registrations == 3)
+assert(bindings["cmd+b"] == "agents_toggle")
+assert(bindings["alt+j"] == "agents_next")
+assert(bindings["alt+k"] == "agents_previous")
+''')
+
+	def test_partial_override_and_individual_disable(self):
+		self.check_lua('''
+module.setup({keys = {toggle = "cmd+shift+b", next = false}})
+assert(bindings["cmd+b"] == nil)
+assert(bindings["cmd+shift+b"] == "agents_toggle")
+assert(bindings["alt+j"] == nil)
+assert(bindings["alt+k"] == "agents_previous")
+''')
+
+	def test_disabling_all_defaults_still_registers_actions(self):
+		self.check_lua('''
+module.setup({keys = false})
+assert(registrations == 3 and next(bindings) == nil)
+rex.bind("cmd+shift+b", "agents_toggle")
+assert(bindings["cmd+shift+b"] == "agents_toggle")
+''')
+
+	def test_repeated_setup_removes_old_keys_without_duplicate_actions(self):
+		self.check_lua('''
+module.setup()
+rex.bind("cmd+b", "another_action")
+module.setup({keys = {toggle = "cmd+shift+b"}})
+assert(registrations == 3)
+assert(bindings["cmd+b"] == "another_action")
+assert(bindings["cmd+shift+b"] == "agents_toggle")
+module.setup({keys = false})
+assert(bindings["cmd+b"] == "another_action")
+assert(bindings["cmd+shift+b"] == nil and bindings["alt+j"] == nil)
+''')
+
+	def test_bad_options_fail_before_changing_bindings(self):
+		self.check_lua('''
+local invalid = {false, {key = {}}, {keys = true}, {keys = {toogle = "cmd+b"}},
+	{keys = {next = 42}}, {keys = {toggle = ""}}, {keys = {previous = "   "}}}
+for _, options in ipairs(invalid) do
+	assert(not pcall(function() module.setup(options) end))
+	assert(registrations == 0 and next(bindings) == nil)
+end
+''')
+
+	def test_custom_keys_use_the_configured_runtime(self):
+		self.check_lua('''
+module.setup({keys = {toggle = "cmd+shift+b"}})
+rex.exec = function(argv)
+	assert(argv[1] == "/configured/python")
+	assert(argv[2] == "/configured/runtime.py" and argv[3] == "queue-toggle")
+	assert(argv[4] == "--session" and argv[5] == "session")
+	assert(argv[6] == "--client" and argv[7] == "client")
+	return {ok = true, stdout = "queued"}
+end
+rex.json = {decode = function(value) assert(value == "queued"); return {queued = true} end}
+assert(actions.agents_toggle.run({session_id = "session", client_id = "client"}).queued)
+''')
+
+
+if __name__ == "__main__":
+	unittest.main()
