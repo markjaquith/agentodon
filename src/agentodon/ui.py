@@ -59,11 +59,7 @@ def render(model, width, height, offset, colors, help_open=False, error="", help
 			if part == 0:
 				icon = "○" if agent.state in {"idle", "unknown"} else "●"
 				prefix = clip(" " + icon + " ", width)
-				room = max(0, width - cells(prefix))
-				tab_room = min(cells(" · " + agent.tab), max(0, room // 2))
-				name = clip(agent.workspace, max(0, room - tab_room))
-				remaining = max(0, width - cells(prefix + name))
-				tab = clip(" · " + agent.tab, remaining)
+				name = clip(agent.title, max(0, width - cells(prefix)))
 				line += (
 					color(colors[agent.state])
 					+ prefix
@@ -71,8 +67,6 @@ def render(model, width, height, offset, colors, help_open=False, error="", help
 					+ color(colors["text" if selected else "subtext"])
 					+ name
 					+ "\x1b[22m"
-					+ color(colors["muted"])
-					+ tab
 				)
 			elif part == 1:
 				line += color(colors["muted"]) + clip("   " + agent.process, width)
@@ -168,7 +162,7 @@ class Input:
 class App:
 	def __init__(self, rex, session, client):
 		self.rex, self.session, self.client = rex, session, client
-		self.model = SnapshotModel()
+		self.model = SnapshotModel(session)
 		self.events = queue.Queue()
 		self.stream = Subscription(client, self.events)
 		self.stopped = False
@@ -201,7 +195,7 @@ class App:
 			self.error = ""
 
 	def command(self, command):
-		return request(self.client, command)
+		return request(self.client, {**command, "session": self.session})
 
 	def run(self):
 		fd = sys.stdin.fileno()

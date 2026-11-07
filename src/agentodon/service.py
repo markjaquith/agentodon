@@ -49,7 +49,7 @@ class Service:
 		if kind == "inspect":
 			states = {sid: state.visible for sid, state in self.visibilities.items()}
 			return {
-				**self.model.snapshot(),
+				**self.model.snapshot(session),
 				"session_id": session or self.session,
 				"pid": os.getpid(),
 				"visible": states.get(session or self.session),
@@ -63,15 +63,20 @@ class Service:
 			state = self.visibilities[session]
 			return state.set(not state.visible if kind == "toggle" else kind == "show")
 		if kind in {"next", "previous"}:
-			agent = self.model.navigate(1 if kind == "next" else -1, command.get("block"))
+			self.require_session(session)
+			agent = self.model.navigate(1 if kind == "next" else -1, command.get("block"), session)
 			self.focus(agent)
 			return {"block_id": agent.block_id if agent else None}
 		if kind in {"resolve-next", "resolve-previous"}:
-			agent = self.model.navigate(1 if kind == "resolve-next" else -1, command.get("block"))
+			self.require_session(session)
+			agent = self.model.navigate(
+				1 if kind == "resolve-next" else -1, command.get("block"), session
+			)
 			return asdict(agent) if agent else None
 		if kind == "focus":
+			self.require_session(session)
 			agent = next(
-				(a for a in self.model.entries() if a.block_id == command.get("block")), None
+				(a for a in self.model.entries(session) if a.block_id == command.get("block")), None
 			)
 			if not agent:
 				raise RuntimeError("Agent no longer exists")
@@ -81,6 +86,11 @@ class Service:
 			self.stopped = True
 			return None
 		raise RuntimeError("Unknown sidebar command")
+
+	@staticmethod
+	def require_session(session):
+		if not isinstance(session, str) or not session:
+			raise RuntimeError("Run inside the desired Rex session, or specify --session")
 
 	def run(self):
 		signals = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}

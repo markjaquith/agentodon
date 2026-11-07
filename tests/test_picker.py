@@ -116,7 +116,7 @@ class PickerTests(unittest.TestCase):
 
 	def test_labels_cannot_inject_ansi_or_tsv_fields(self):
 		data = snapshot()
-		data["agents"][0]["workspace"] = "bad\x1b[31m\tname\n"
+		data["agents"][0]["tab"] = "bad\x1b[31m\tname\n"
 		line = rows(data, "all").splitlines()[0]
 		self.assertEqual(len(line.split("\t")), 4)
 		self.assertNotIn("\x1b[31m", line)
@@ -381,7 +381,7 @@ class FzfTerminalTests(unittest.TestCase):
 							if select.select([master], [], [], 0.05)[0]:
 								captured.extend(os.read(master, 65536))
 							# The prompt can render before the initial input has loaded.
-							ready = b"Project" if data["agents"] else "".encode()
+							ready = b"old" if data["agents"] else "".encode()
 							if not sent and ready in captured:
 								os.write(master, keys)
 								sent = True
@@ -440,8 +440,10 @@ class FzfTerminalTests(unittest.TestCase):
 				(Path(tmp) / "attention").open() as source,
 				tempfile.TemporaryFile(mode="w+") as output,
 			):
+				# Keep initial selection deterministic; test stable IDs, not fzf's ranking.
 				process = subprocess.Popen(
-					fzf_arguments(fzf_executable(), tmp, "attention") + ["--print-query"],
+					fzf_arguments(fzf_executable(), tmp, "attention")
+					+ ["--print-query", "--no-sort"],
 					stdin=source,
 					stdout=output,
 					stderr=slave,
@@ -460,14 +462,14 @@ class FzfTerminalTests(unittest.TestCase):
 					self.fail("fzf PTY timed out: " + captured.decode(errors="replace")[-1000:])
 
 				try:
-					wait(lambda: b"Project" in captured)
+					wait(lambda: b"old" in captured)
 					os.write(master, b"needle\t")
 					wait(lambda: cache.read("meta")["active"] == "working")
 					wait(lambda: b"working" in captured)
 					captured.clear()
 					os.write(master, b"\x1b[Z")
 					wait(lambda: cache.read("meta")["active"] == "attention")
-					wait(lambda: b"Project" in captured)
+					wait(lambda: b"old" in captured)
 					# Keep the selected stable ID while its label changes via events.
 					data["agents"][1]["tab"] = "needle refreshed"
 					cache.update(data)

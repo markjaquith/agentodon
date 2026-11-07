@@ -78,11 +78,11 @@ def main():
 			sessions.append(host["session_id"])
 			state = Path(tmp) / "state"
 			state.write_text("done")
-			target = rex.run(
+			foreign = rex.run(
 				"new",
-				"Agentodon Picker Test Target",
+				"Agentodon Picker Test Foreign",
 				"--window",
-				"UniqueAgentodonPickerTarget",
+				"ForeignAgentodonPickerTarget",
 				"--json",
 				"--shell",
 				"none",
@@ -91,10 +91,26 @@ def main():
 				str(ROOT / "tests/fixtures/agent.py"),
 				str(state),
 			)
-			sessions.append(target["session_id"])
+			sessions.append(foreign["session_id"])
 			sid = host["session_id"]
+			target = rex.run(
+				"window",
+				"new",
+				"-s",
+				sid,
+				"UniqueAgentodonPickerTarget",
+				"--focus=false",
+				"--json",
+				"--shell",
+				"none",
+				"--",
+				sys.executable,
+				str(ROOT / "tests/fixtures/agent.py"),
+				str(state),
+			)
 			host_block = host["initial_windows"][0]["block_ids"][0]
-			target_block = target["initial_windows"][0]["block_ids"][0]
+			target_block = target["block_ids"][0]
+			foreign_block = foreign["initial_windows"][0]["block_ids"][0]
 			rex.run("-C", client, "do", "session.select", f"session_id={sid}", "--json")
 			wait(
 				lambda: any(
@@ -102,7 +118,9 @@ def main():
 					for a in inspect()["agents"]
 				)
 			)
+			wait(lambda: any(a["block_id"] == foreign_block for a in inspect()["agents"]))
 			pane = invoke(sid, host_block)
+			assert "ForeignAgentodonPickerTarget" not in text(sid, pane)
 			assert sid not in inspect()["session_visibility"], "Picker enabled a sidebar"
 			write(sid, pane, "\x1b")
 			wait(lambda: popup(sid) is None)
@@ -139,6 +157,9 @@ def main():
 				next(a["state"] for a in inspect()["agents"] if a["block_id"] == target_block)
 				== "idle"
 			)
+			for action in ("agents_next", "agents_previous"):
+				rex.run("-C", client, "do", action, "-s", sid, "-b", target_block, "--json")
+				assert inspect()["selected"] == target_block, "Navigation left the local session"
 			assert inspect()["pid"] == before["pid"]
 			print(
 				json.dumps(
@@ -149,7 +170,9 @@ def main():
 						"external_close_cleans_up": True,
 						"q_is_query_text": True,
 						"repeated_open_reuses_popup": True,
-						"enter_focuses_cross_session_agent": True,
+						"enter_focuses_same_session_agent": True,
+						"foreign_session_agents_hidden": True,
+						"navigation_wraps_within_session": True,
 						"completion_acknowledged": True,
 						"sidebar_not_enabled": True,
 						"same_service": True,

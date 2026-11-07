@@ -17,7 +17,7 @@ import time
 
 from .control import request, state_root
 from .launcher import HERE, boot_service, lifecycle_lock, load_registry, save_registry
-from .model import clean, palette
+from .model import Agent, clean, palette, scope_snapshot
 from .shared import Subscription
 from .ui import color
 
@@ -72,9 +72,9 @@ def rows(snapshot, view, colors=None):
 			color(colors.get(state, colors["unknown"]))
 			+ icon
 			+ "\x1b[0m  \x1b[1m"
-			+ clean(agent["workspace"])
+			+ clean(Agent(**agent).title)
 			+ "\x1b[0m\x1b[2m · \x1b[0m"
-			+ clean(agent["tab"])
+			+ clean(agent["process"])
 		)
 		seq = snapshot.get("state_changes", {}).get(agent["block_id"], 0)
 		result.append("\t".join([clean(state), label, str(seq), clean(agent["block_id"])]))
@@ -120,22 +120,35 @@ class Cache:
 	def read(self, name):
 		return json.loads((self.directory / name).read_text())
 
-	def initialize(self, snapshot, client):
+	def initialize(self, snapshot, client, session=None):
+		snapshot = scope_snapshot(snapshot, session)
 		with self.lock():
 			self.write(
 				"meta",
 				json.dumps(
-					{"client": client, "active": initial_view(snapshot), "version": 0, "shown": 0}
+					{
+						"client": client,
+						"session": session,
+						"active": initial_view(snapshot),
+						"version": 0,
+						"shown": 0,
+					}
 				),
 			)
 		self.update(snapshot)
 
 	def update(self, snapshot, force=False):
 		with self.lock():
+			meta = self.read("meta")
 			previous = self.read("snapshot") if (self.directory / "snapshot").exists() else {}
 			data = {
 				key: snapshot.get(key, previous.get(key, default))
 				for key, default in [("agents", []), ("state_changes", {}), ("connected", False)]
+			}
+			data = {
+				key: value
+				for key, value in scope_snapshot(data, meta.get("session")).items()
+				if key in data
 			}
 			if data == previous and not force:
 				return
@@ -143,15 +156,17 @@ class Cache:
 				self.write(view, rows(data, view))
 				self.write("header-" + view, header(view, data.get("connected", False)))
 			self.write("snapshot", json.dumps(data))
-			meta = self.read("meta")
 			meta["version"] += 1
 			self.write("meta", json.dumps(meta))
 
 	def action(self, action, idle_ms=0):
 		if action == "refresh":
 			with self.lock():
-				client = self.read("meta")["client"]
-			self.update(request(client, {"command": "inspect"}), force=True)
+				meta = self.read("meta")
+			command = {"command": "inspect"}
+			if meta.get("session") is not None:
+				command["session"] = meta["session"]
+			self.update(request(meta["client"], command), force=True)
 		with self.lock():
 			meta = self.read("meta")
 			if action in {"next", "previous"}:
@@ -351,6 +366,7 @@ def open_picker(rex, session, client, block=None):
 		active, _ = boot_service(session, client)
 		if not active.get("connected"):
 			active = ready_snapshot(client)
+		active = scope_snapshot(active, session)
 		view = rex.api("session.view", session=session)
 		window = window_for(view, block)
 		if not window:
@@ -444,7 +460,7 @@ def finish_picker(rex, session, client, layer, selected=None):
 		registry["pickers"].pop(layer)
 		save_registry(client, registry)
 		if exists and selected:
-			request(client, {"command": "focus", "block": selected})
+			request(client, {"command": "focus", "session": session, "block": selected})
 
 
 def run_picker(rex, session, client, fzf=None):
@@ -484,8 +500,8 @@ def run_picker(rex, session, client, fzf=None):
 		) as tmp:
 			cache = Cache(tmp)
 			snapshot = ready_snapshot(client, events)
-			cache.initialize(snapshot, client)
-			active = initial_view(snapshot)
+			cache.initialize(snapshot, client, session)
+			active = initial_view(scope_snapshot(snapshot, session))
 			env = {
 				k: v
 				for k, v in os.environ.items()

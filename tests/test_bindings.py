@@ -115,6 +115,21 @@ module.setup({keys = {picker = false}})
 assert(bindings["cmd+o"] == nil and bindings["cmd+shift+o"] == nil)
 """)
 
+	def test_navigation_passes_session_and_rejects_foreign_targets(self):
+		self.check_lua("""
+module.setup({})
+rex.exec = function(argv)
+	assert(argv[3] == "resolve-next")
+	assert(argv[4] == "--session" and argv[5] == "local-session")
+	return {ok = true, stdout = "target"}
+end
+rex.json = {decode = function() return {session_id = "other-session", block_id = "foreign"} end}
+rex.session = {focus_block = function() error("must not focus a foreign agent") end}
+local ok, err = pcall(actions.agents_next.run, {session_id = "local-session"})
+assert(not ok and tostring(err):match("cannot leave this session"))
+assert(not pcall(actions.agents_next.run, {}))
+""")
+
 
 if __name__ == "__main__":
 	unittest.main()

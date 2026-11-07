@@ -74,6 +74,28 @@ class Agent:
 	tab: str
 	process: str
 	state: str
+	pane: str = ""
+
+	@property
+	def title(self):
+		return self.tab + (" · " + self.pane if self.pane else "")
+
+
+def scope_snapshot(snapshot, session):
+	"""Project the shared tracker onto one session without changing its state."""
+	if session is None:
+		return snapshot
+	agents = [a for a in snapshot.get("agents", []) if a["session_id"] == session]
+	blocks = {a["block_id"] for a in agents}
+	selected = snapshot.get("session_selections", {}).get(session, snapshot.get("selected"))
+	return {
+		**snapshot,
+		"agents": agents,
+		"selected": selected if selected in blocks else None,
+		"state_changes": {
+			key: value for key, value in snapshot.get("state_changes", {}).items() if key in blocks
+		},
+	}
 
 
 class Model:
@@ -112,6 +134,7 @@ class Model:
 
 	def reported_entries(self):
 		result = []
+		pane_labels = {}
 		for sid, view in sorted(
 			self.sessions.items(),
 			key=lambda item: (clean(item[1].get("label") or item[0]).casefold(), item[0]),
@@ -141,6 +164,10 @@ class Model:
 						)
 						if state not in PRIORITY:
 							state = "unknown"
+						label = clean(block.get("label"))
+						if not label or label == "shell":
+							label = clean((info.get("title") or {}).get("title"))
+						pane_labels[(sid, bid)] = label
 						result.append(
 							Agent(
 								sid,
@@ -152,11 +179,29 @@ class Model:
 								state,
 							)
 						)
+		# A tab name is enough until multiple agents share that tab.
+		groups = {}
+		for index, agent in enumerate(result):
+			groups.setdefault((agent.session_id, agent.window_id), []).append(index)
+		for indices in groups.values():
+			if len(indices) < 2:
+				continue
+			labels = []
+			for number, index in enumerate(indices, 1):
+				agent = result[index]
+				label = pane_labels[(agent.session_id, agent.block_id)]
+				labels.append(label if label and label != agent.tab else f"Pane {number}")
+			for number, (index, label) in enumerate(zip(indices, labels), 1):
+				if labels.count(label) > 1:
+					label += f" (pane {number})"
+				result[index] = replace(result[index], pane=label)
 		return result
 
-	def entries(self):
+	def entries(self, session=None):
 		result = []
 		for agent in self.reported_entries():
+			if session is not None and agent.session_id != session:
+				continue
 			state = agent.state
 			if state in {"idle", "done"}:
 				state = "done" if (agent.session_id, agent.block_id) in self.unviewed else "idle"
@@ -277,24 +322,38 @@ class Model:
 		self.sync_completions()
 		self.track_changes()
 
-	def navigate(self, delta, current=None):
-		entries = self.entries()
+	def navigate(self, delta, current=None, session=None):
+		entries = self.entries(session)
 		if not entries:
 			return None
 		index = next((i for i, a in enumerate(entries) if a.block_id == current), None)
 		if index is None:
-			index = next((i for i, a in enumerate(entries) if a.block_id == self.selected), None)
+			selected = (
+				self.focused(self.sessions.get(session, {}))
+				if session is not None
+				else self.selected
+			)
+			index = next((i for i, a in enumerate(entries) if a.block_id == selected), None)
 		if index is None:
 			return entries[0 if delta > 0 else -1]
 		return entries[(index + delta) % len(entries)]
 
-	def snapshot(self):
-		return {
-			"connected": self.connected,
-			"selected": self.selected,
-			"agents": [asdict(a) for a in self.entries()],
-			"state_changes": {bid: seq for (sid, bid), seq in self.state_changes.items()},
-		}
+	def snapshot(self, session=None):
+		entries = self.entries()
+		blocks = {a.block_id for a in entries}
+		return scope_snapshot(
+			{
+				"connected": self.connected,
+				"selected": self.selected,
+				"agents": [asdict(a) for a in entries],
+				"session_selections": {
+					sid: focused if (focused := self.focused(view)) in blocks else None
+					for sid, view in self.sessions.items()
+				},
+				"state_changes": {bid: seq for (sid, bid), seq in self.state_changes.items()},
+			},
+			session,
+		)
 
 	def tracking(self):
 		return {

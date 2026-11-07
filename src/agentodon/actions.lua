@@ -1,4 +1,4 @@
--- The UI owns agent order; shortcuts send commands to its private socket.
+-- The shared tracker owns agent order; every shortcut stays in its caller's session.
 local source = debug.getinfo(1, "S").source
 if source:sub(1, 1) == "@" then
 	source = source:sub(2)
@@ -13,6 +13,9 @@ local main = config.main or (directory .. "/runtime.py")
 local function navigate(command)
 	return function(ctx)
 		local argv = { python, main, "resolve-" .. command }
+		assert(ctx.session_id, "Choose a Rex session for agent navigation")
+		argv[#argv + 1] = "--session"
+		argv[#argv + 1] = ctx.session_id
 		if ctx.client_id then
 			argv[#argv + 1] = "--client"
 			argv[#argv + 1] = ctx.client_id
@@ -27,6 +30,7 @@ local function navigate(command)
 			return
 		end
 		local target = assert(rex.json.decode(result.stdout))
+		assert(target.session_id == ctx.session_id, "Agent navigation cannot leave this session")
 		local focused, focus_err = rex.session.focus_block({
 			session_id = target.session_id,
 			block_id = target.block_id,

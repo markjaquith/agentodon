@@ -32,7 +32,9 @@ class ServiceTests(unittest.TestCase):
 			self.assertFalse(hasattr(app, "history"))
 			agent = Agent("session", "window", "block", "Project", "Tab", "pi", "done")
 			app.focus(agent)
-			send.assert_called_once_with("client", {"command": "focus", "block": "block"})
+			send.assert_called_once_with(
+				"client", {"command": "focus", "session": "session", "block": "block"}
+			)
 			rex.focus.assert_not_called()
 
 	def test_service_streams_snapshots_handles_errors_and_shuts_down_without_a_terminal(self):
@@ -64,7 +66,10 @@ class ServiceTests(unittest.TestCase):
 					)
 					with self.assertRaisesRegex(RuntimeError, "Unknown sidebar command"):
 						request(client, {"command": "not-a-command"})
-					self.assertEqual(request(client, {"command": "next"}), {"block_id": None})
+					self.assertEqual(
+						request(client, {"command": "next", "session": "session"}),
+						{"block_id": None},
+					)
 					attached = request(client, {"command": "attach", "session": "other"})
 					self.assertEqual(attached["session_visibility"], {"other": True})
 					self.assertEqual(

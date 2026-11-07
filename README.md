@@ -3,6 +3,9 @@
 Your agent sidebar and switcher for Rex. See which coding agents are working or
 need your attention, and jump to their tabs and panes.
 
+The sidebar, switcher, and navigation stay within the current session across its
+tabs and panes. Agentodon never switches you to another session or native window.
+
 macOS only. An unofficial Rex integration.
 
 ## Install

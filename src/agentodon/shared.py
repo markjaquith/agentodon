@@ -7,11 +7,12 @@ import socket
 import threading
 
 from .control import socket_path
-from .model import Agent
+from .model import Agent, scope_snapshot
 
 
 class SnapshotModel:
-	def __init__(self):
+	def __init__(self, session=None):
+		self.session = session
 		self.connected = False
 		self.selected = None
 		self.agents = []
@@ -20,6 +21,7 @@ class SnapshotModel:
 		return self.agents
 
 	def apply(self, snapshot):
+		snapshot = scope_snapshot(snapshot, self.session)
 		self.connected = snapshot.get("connected", False)
 		self.selected = snapshot.get("selected")
 		self.agents = [Agent(**agent) for agent in snapshot.get("agents", [])]
