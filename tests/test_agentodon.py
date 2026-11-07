@@ -17,6 +17,7 @@ from agentodon.ui import Input, cells, clip, color, render
 from agentodon.control import Server, request, socket_path
 from agentodon.shared import SnapshotModel, Subscription
 from agentodon.visibility import Visibility
+from agentodon.history import History
 from agentodon.launcher import load_registry, registry_path
 import agentodon.launcher as launcher
 from unittest.mock import patch
@@ -47,6 +48,7 @@ class ModelTests(unittest.TestCase):
 		self.assertEqual((entry.workspace, entry.tab, entry.process, entry.state), ("dotfiles", "Blocked", "opencode", "working"))
 
 	def test_all_statuses_and_unknown(self):
+		self.model.apply(session(block="agent-2", revision=2))
 		for state in ["idle", "working", "blocked", "done", "error", "future-state"]:
 			self.model.apply(agent(state=state))
 			self.assertEqual(self.model.entries()[0].state, "unknown" if state == "future-state" else state)
@@ -191,6 +193,154 @@ class ModelTests(unittest.TestCase):
 		self.model.apply({"type": "reset"})
 		self.assertEqual(self.model.entries(), [])
 		self.assertFalse(self.model.connected)
+
+
+class CompletionTests(unittest.TestCase):
+	def setUp(self):
+		self.model = Model("session-1")
+		self.model.apply(session(block="agent-2"))
+		self.model.apply(agent())
+		self.model.apply({"type": "ready"})
+
+	def status(self, state):
+		self.model.apply(agent(state=state))
+		return self.model.entries()[0].state
+
+	def test_initial_idle_is_not_an_unviewed_completion(self):
+		self.assertEqual(self.status("idle"), "idle")
+		self.assertFalse(self.model.unviewed)
+
+	def test_working_to_idle_stays_done_until_viewed(self):
+		self.status("working")
+		self.assertEqual(self.status("idle"), "done")
+		self.assertEqual(self.status("idle"), "done")
+		self.model.apply(session(label="renamed", block="agent-2", revision=2))
+		self.assertEqual(self.model.entries()[0].state, "done")
+		self.assertEqual(self.model.reported_entries()[0].state, "idle")
+		# Reading/rendering the sidebar does not count as viewing the agent.
+		before = self.model.snapshot()
+		render(self.model, 40, 12, 0, palette())
+		self.assertEqual(self.model.snapshot(), before)
+
+	def test_focusing_done_acknowledges_it_without_changing_the_report(self):
+		self.assertEqual(self.status("done"), "done")
+		self.model.apply(session(block="agent-1", revision=2))
+		self.assertEqual(self.model.entries()[0].state, "idle")
+		self.assertEqual(self.model.reported_entries()[0].state, "done")
+		self.model.apply(session(block="agent-2", revision=3))
+		self.assertEqual(self.status("done"), "idle")
+		self.assertEqual(self.status("idle"), "idle")
+
+	def test_completion_while_focused_is_already_viewed(self):
+		self.model.apply(session(block="agent-1", revision=2))
+		self.status("working")
+		self.assertEqual(self.status("done"), "idle")
+		self.model.apply(session(block="agent-2", revision=3))
+		self.assertEqual(self.status("done"), "idle")
+
+	def test_new_work_resets_acknowledgement(self):
+		self.status("done")
+		self.model.view_agent("session-1", "agent-1")
+		self.model.apply(session(block="agent-2", revision=2))
+		self.assertEqual(self.status("working"), "working")
+		self.assertEqual(self.status("done"), "done")
+
+	def test_acknowledged_done_does_not_relight_after_reconnect(self):
+		self.status("done")
+		self.model.view_agent("session-1", "agent-1")
+		self.model.apply(session(block="agent-2", revision=2))
+		self.model.apply({"type": "reset"})
+		self.model.apply(session(block="agent-2"))
+		self.status("done")
+		self.model.apply({"type": "ready"})
+		self.assertEqual(self.model.entries()[0].state, "idle")
+
+	def test_unviewed_idle_completion_survives_reconnect(self):
+		self.status("working")
+		self.status("idle")
+		self.model.apply({"type": "reset"})
+		self.model.apply(session(block="agent-2"))
+		self.status("idle")
+		self.model.apply({"type": "ready"})
+		self.assertEqual(self.model.entries()[0].state, "done")
+
+	def test_closed_agents_drop_completion_history(self):
+		self.status("done")
+		self.model.apply(agent(app="zsh"))
+		self.assertFalse(self.model.unviewed)
+		self.assertFalse(self.model.reported)
+
+	def test_focused_pane_in_background_tab_does_not_acknowledge(self):
+		view = session(block="agent-2", revision=2)
+		view["view"]["windows"][0]["layers"][0]["blocks"] = [{"block_id": "agent-2"}]
+		view["view"]["windows"].append({"window_id": "tab-2", "focused_block_id": "agent-1", "layers": [{"blocks": [{"block_id": "agent-1"}]}]})
+		self.model.apply(view)
+		self.assertEqual(self.status("done"), "done")
+		view["view"] = {**view["view"], "revision": 3, "active_window_id": "tab-2"}
+		self.model.apply(view)
+		self.assertEqual(self.model.entries()[0].state, "idle")
+
+	def test_click_focus_acknowledges_shared_model(self):
+		self.status("done")
+		app = object.__new__(App)
+		app.remote, app.model, app.client = False, self.model, "app"
+		class RexFocus:
+			def focus(self, *_):
+				pass
+		app.rex = RexFocus()
+		app.focus(self.model.entries()[0])
+		self.assertEqual(self.model.entries()[0].state, "idle")
+
+	def test_done_and_idle_have_solid_and_hollow_green_dots(self):
+		self.status("done")
+		colors = palette()
+		self.assertEqual(colors["done"], colors["idle"])
+		frame, _ = render(self.model, 40, 12, 0, colors)
+		self.assertIn(color(colors["idle"]) + " ● ", frame)
+		self.model.view_agent("session-1", "agent-1")
+		frame, _ = render(self.model, 40, 12, 0, colors)
+		self.assertIn(color(colors["idle"]) + " ○ ", frame)
+
+	def test_recency_changes_only_with_status_or_acknowledgement(self):
+		before = self.model.snapshot()["state_changes"]["agent-1"]
+		self.status("done")
+		changed = self.model.snapshot()["state_changes"]["agent-1"]
+		self.assertGreater(changed, before)
+		self.status("done")
+		self.model.apply(session(label="rename", block="agent-2", revision=2))
+		self.assertEqual(self.model.snapshot()["state_changes"]["agent-1"], changed)
+		self.model.view_agent("session-1", "agent-1")
+		self.assertGreater(self.model.snapshot()["state_changes"]["agent-1"], changed)
+
+	def test_history_preserves_read_and_unread_completions_on_restart(self):
+		for viewed in [False, True]:
+			with self.subTest(viewed=viewed):
+				self.setUp()
+				self.status("done")
+				if viewed:
+					self.model.view_agent("session-1", "agent-1")
+				tracking = self.model.tracking()
+				restarted = Model("session-1")
+				restarted.restore_tracking(tracking)
+				restarted.apply({"type": "reset"})
+				restarted.apply(session(block="agent-2"))
+				restarted.apply(agent(state="done"))
+				restarted.apply({"type": "ready"})
+				self.assertEqual(restarted.entries()[0].state, "idle" if viewed else "done")
+				self.assertEqual(restarted.sequence, tracking["sequence"])
+
+	def test_history_is_private_atomic_and_skips_unchanged_writes(self):
+		with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"XDG_STATE_HOME": root}):
+			self.status("done")
+			history = History("test-client")
+			history.save(self.model)
+			self.assertEqual(history.path.stat().st_mode & 0o777, 0o600)
+			inode = history.path.stat().st_ino
+			history.save(self.model)
+			self.assertEqual(history.path.stat().st_ino, inode)
+			restarted = Model()
+			history.load(restarted)
+			self.assertEqual(restarted.tracking(), self.model.tracking())
 
 
 class RenderTests(unittest.TestCase):

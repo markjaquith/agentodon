@@ -85,6 +85,54 @@ def inspect(client):
 		return None
 
 
+def prune_pickers(client, views):
+	# Block/window closure may kill the popup before its Python finally runs.
+	# Use already-streamed layouts, never poll Rex. Don't wait on a launcher
+	# holding this lock while waiting for a service command response.
+	with registry_path(client).with_suffix(".lock").open("a") as lock:
+		try:
+			fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except BlockingIOError:
+			return False
+		registry = load_registry(client)
+		changed, pending = False, False
+		for layer, picker in list(registry.get("pickers", {}).items()):
+			view = views.get(picker["session_id"])
+			if view and view.get("revision", -1) < picker.get("revision", 0):
+				pending = True
+				continue
+			present = view and any(b["block_id"] == picker["block_id"] for w in view.get("windows", []) for l in w["layers"] for b in l["blocks"])
+			if not present:
+				registry["pickers"].pop(layer)
+				changed = True
+		if changed:
+			save_registry(client, registry)
+		return not pending
+
+
+def boot_service(session, client):
+	active = inspect(client)
+	if active:
+		return active, None
+	with (state_root() / "service.log").open("w") as output:
+		service = subprocess.Popen([sys.executable, str(HERE / "runtime.py"), "serve", "--session", session, "--client", client, "--no-attach"], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+	try:
+		deadline = time.monotonic() + 15
+		while time.monotonic() < deadline:
+			active = inspect(client)
+			if active:
+				return active, service
+			if service.poll() is not None:
+				raise RuntimeError("Agentodon service exited; inspect agentodon/service.log")
+			time.sleep(.05)
+		raise RuntimeError("Agentodon service did not start")
+	except BaseException:
+		if service.poll() is None:
+			service.terminate()
+			service.wait(timeout=5)
+		raise
+
+
 def start(rex, session, client, replace=None, width=None):
 	with lifecycle_lock(client):
 		return attach(rex, session, client, replace, width)
@@ -113,7 +161,7 @@ def queue_toggle(client, session):
 	# Never wait for layout RPCs inside a Rex key action. Resolve the app caller
 	# first, then let a detached worker start/attach after the action returns.
 	with (state_root() / "toggle.log").open("a") as output:
-		worker = subprocess.Popen([sys.executable, str(HERE / "runtime.py"), "toggle", "--session", session, "--client", client], stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+		worker = subprocess.Popen([sys.executable, str(HERE / "runtime.py"), "toggle", "--session", session, "--client", client], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
 	return {"queued": True, "pid": worker.pid}
 
 
@@ -142,24 +190,13 @@ def attach(rex, session, client, replace, width):
 	was_attached = active and session in active.get("session_visibility", {})
 	try:
 		if not active:
-			with (state_root() / "service.log").open("w") as output:
-				service = subprocess.Popen([sys.executable, str(HERE / "runtime.py"), "serve", "--session", session, "--client", client], stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
-			deadline = time.monotonic() + 15
-			while time.monotonic() < deadline:
-				active = inspect(client)
-				if active:
-					break
-				if service.poll() is not None:
-					raise RuntimeError("Agents service exited; inspect agentodon/service.log")
-				time.sleep(.05)
-			else:
-				raise RuntimeError("Agents service did not start")
+			active, service = boot_service(session, client)
 		request(client, {"command": "attach", "session": session})
 		stop_process(previous.get("layout_pid"), session)
 		if replace:
 			rex.api("block.close", session=session, block_id=replace)
 		with (directory / "layout.log").open("w") as output:
-			controller = subprocess.Popen([rex.path, "do", "-s", session, str(HERE / "layout.lua"), f"log={directory / 'layout.jsonl'}", f"state={state}", f"pointer={helper}", f"client={client}", f"python={sys.executable}", f"main={HERE / 'runtime.py'}", "--fail-fast"], stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+			controller = subprocess.Popen([rex.path, "do", "-s", session, str(HERE / "layout.lua"), f"log={directory / 'layout.jsonl'}", f"state={state}", f"pointer={helper}", f"client={client}", f"python={sys.executable}", f"main={HERE / 'runtime.py'}", "--fail-fast"], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
 		deadline = time.monotonic() + 15
 		sidebar = None
 		while time.monotonic() < deadline:
@@ -241,6 +278,13 @@ def stop(rex, client, session=None):
 def shutdown(rex, client):
 	with lifecycle_lock(client):
 		registry = load_registry(client)
+		for layer, picker in registry.get("pickers", {}).items():
+			try:
+				rex.api("session.close_layer", session=picker["session_id"], layer_id=layer)
+			except RuntimeError:
+				pass
+		registry["pickers"] = {}
+		save_registry(client, registry)
 		for session in list(registry["sessions"]):
 			detach(rex, client, registry, session)
 		if inspect(client):

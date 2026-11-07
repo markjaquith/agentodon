@@ -1,6 +1,6 @@
 """Pure projection of Rex session, process, and program-status snapshots."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 import re
 import unicodedata
@@ -8,12 +8,12 @@ import unicodedata
 
 AGENTS = {"opencode", "pi", "claude", "codex", "gemini", "aider", "amp", "goose"}
 PACKAGES = {"opencode-ai": "opencode", "pi-coding-agent": "pi", "claude-code": "claude", "gemini-cli": "gemini"}
-INTERNAL_LABELS = {"Sidebar", "Sidebar slot", "Agents sidebar", "Agents"}
+INTERNAL_LABELS = {"Sidebar", "Sidebar slot", "Agents sidebar", "Agents", "Agentodon picker"}
 PRIORITY = {"unknown": 0, "idle": 1, "done": 2, "working": 3, "error": 4, "blocked": 5}
 PALETTE = {
 	"background": "#24273a", "selected": "#1e2030", "text": "#cad3f5",
 	"subtext": "#a5adcb", "muted": "#6e738d", "idle": "#a6da95",
-	"blocked": "#ed8796", "working": "#eed49f", "done": "#8bd5ca",
+	"blocked": "#ed8796", "working": "#eed49f", "done": "#a6da95",
 	"error": "#ed8796", "unknown": "#8087a2",
 }
 
@@ -68,6 +68,12 @@ class Model:
 		self.home_session = home_session
 		self.focus_session = home_session
 		self.connected = False
+		self.reported = {}
+		self.unviewed = set()
+		self.hydrating = False
+		self.sequence = 0
+		self.state_changes = {}
+		self.previous_states = {}
 
 	def tab_name(self, sid, window, agent_block):
 		label = window.get("label") or ""
@@ -83,7 +89,7 @@ class Model:
 				return clean(title)
 		return clean(label or "Tab")
 
-	def entries(self):
+	def reported_entries(self):
 		result = []
 		for sid, view in sorted(self.sessions.items(), key=lambda item: (clean(item[1].get("label") or item[0]).casefold(), item[0])):
 			for window in view.get("windows") or []:
@@ -105,6 +111,58 @@ class Model:
 						result.append(Agent(sid, window["window_id"], bid, clean(view.get("label") or sid), self.tab_name(sid, window, bid), name, state))
 		return result
 
+	def entries(self):
+		result = []
+		for agent in self.reported_entries():
+			state = agent.state
+			if state in {"idle", "done"}:
+				state = "done" if (agent.session_id, agent.block_id) in self.unviewed else "idle"
+			result.append(replace(agent, state=state))
+		return result
+
+	def sync_completions(self):
+		current = {}
+		for agent in self.reported_entries():
+			key = (agent.session_id, agent.block_id)
+			previous_name, previous_state = self.reported.get(key, (None, None))
+			if previous_name != agent.process:
+				self.unviewed.discard(key)
+				previous_state = None
+			if (agent.state == "done" and previous_state != "done") or (agent.state == "idle" and previous_state == "working"):
+				self.unviewed.add(key)
+			elif agent.state in {"working", "blocked", "error"}:
+				self.unviewed.discard(key)
+			current[key] = (agent.process, agent.state)
+		# A reconnect hydrates sessions/blocks incrementally. Keep completion
+		# history until ready, so repeated reports cannot relight a viewed task.
+		if self.hydrating:
+			self.reported.update(current)
+		else:
+			self.reported = current
+			self.unviewed.intersection_update(current)
+		if self.selected:
+			self.unviewed.discard((self.focus_session, self.selected))
+
+	def view_agent(self, session, block):
+		self.focus_session = session
+		self.selected = block
+		self.unviewed.discard((session, block))
+		self.track_changes()
+
+	def track_changes(self):
+		current = {}
+		for agent in self.entries():
+			key = (agent.session_id, agent.block_id)
+			current[key] = agent.state
+			if self.previous_states.get(key) != agent.state:
+				self.sequence += 1
+				self.state_changes[key] = self.sequence
+		if self.hydrating:
+			self.previous_states.update(current)
+		else:
+			self.previous_states = current
+			self.state_changes = {k: v for k, v in self.state_changes.items() if k in current}
+
 	def focused(self, view):
 		return next((w.get("focused_block_id") for w in view.get("windows") or [] if w["window_id"] == view.get("active_window_id")), None)
 
@@ -116,11 +174,12 @@ class Model:
 		kind = event.get("type")
 		if kind == "ready":
 			self.connected = True
+			self.hydrating = False
 		elif kind == "reset":
 			self.sessions.clear()
 			self.blocks.clear()
 			self.connected = False
-			self.focus_session = self.home_session
+			self.hydrating = True
 		elif kind == "disconnected":
 			self.connected = False
 		elif kind == "session_removed":
@@ -151,6 +210,8 @@ class Model:
 				self.update_selection()
 		if self.selected and not any(a.block_id == self.selected for a in self.entries()):
 			self.selected = None
+		self.sync_completions()
+		self.track_changes()
 
 	def navigate(self, delta, current=None):
 		entries = self.entries()
@@ -164,7 +225,30 @@ class Model:
 		return entries[(index + delta) % len(entries)]
 
 	def snapshot(self):
-		return {"connected": self.connected, "selected": self.selected, "agents": [asdict(a) for a in self.entries()]}
+		return {"connected": self.connected, "selected": self.selected, "agents": [asdict(a) for a in self.entries()], "state_changes": {bid: seq for (sid, bid), seq in self.state_changes.items()}}
+
+	def tracking(self):
+		return {"version": 1, "sequence": self.sequence, "focus_session": self.focus_session, "agents": [{"session_id": sid, "block_id": bid, "process": process, "reported": state, "state": self.previous_states.get((sid, bid), state), "unviewed": (sid, bid) in self.unviewed, "sequence": self.state_changes.get((sid, bid), 0)} for (sid, bid), (process, state) in sorted(self.reported.items())]}
+
+	def restore_tracking(self, tracking):
+		if not isinstance(tracking, dict) or tracking.get("version") != 1 or type(tracking.get("sequence")) is not int or tracking["sequence"] < 0 or not isinstance(tracking.get("agents"), list):
+			raise ValueError("Invalid completion history")
+		if tracking.get("focus_session") is not None and not isinstance(tracking["focus_session"], str):
+			raise ValueError("Invalid completion history focus")
+		reported, unviewed, states, changes = {}, set(), {}, {}
+		for agent in tracking.get("agents", []):
+			if not isinstance(agent, dict) or not all(isinstance(agent.get(k), str) and agent[k] for k in ("session_id", "block_id", "process")) or agent.get("reported") not in PRIORITY or agent.get("state") not in PRIORITY or type(agent.get("sequence")) is not int or not 0 <= agent["sequence"] <= tracking["sequence"] or type(agent.get("unviewed")) is not bool:
+				raise ValueError("Invalid completion history entry")
+			key = (agent["session_id"], agent["block_id"])
+			reported[key] = (agent["process"], agent["reported"])
+			states[key], changes[key] = agent["state"], agent["sequence"]
+			if agent["unviewed"]:
+				unviewed.add(key)
+		self.reported, self.unviewed = reported, unviewed
+		self.previous_states, self.state_changes = states, changes
+		self.sequence, self.hydrating = tracking["sequence"], True
+		if "focus_session" in tracking:
+			self.focus_session = tracking["focus_session"] or ""
 
 
 def palette(path=None):
@@ -173,7 +257,7 @@ def palette(path=None):
 		import tomllib
 		with (path or Path.home() / ".config/herdr/config.toml").open("rb") as file:
 			custom = tomllib.load(file).get("theme", {}).get("custom", {})
-		mapping = {"selected": "surface_dim", "text": "text", "subtext": "subtext0", "muted": "overlay0", "idle": "green", "blocked": "red", "working": "yellow", "done": "teal", "error": "red", "unknown": "overlay1"}
+		mapping = {"selected": "surface_dim", "text": "text", "subtext": "subtext0", "muted": "overlay0", "idle": "green", "blocked": "red", "working": "yellow", "done": "green", "error": "red", "unknown": "overlay1"}
 		for key, source in mapping.items():
 			if re.fullmatch(r"#[0-9a-fA-F]{6}", str(custom.get(source, ""))):
 				colors[key] = custom[source]

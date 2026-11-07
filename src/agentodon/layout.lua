@@ -38,7 +38,7 @@ local function work(w)
 	local result = {}
 	for _, layer in ipairs(w.layers or {}) do
 		for _, b in ipairs(layer.blocks or {}) do
-			if not managed(b) then result[#result + 1] = b.block_id end
+			if not managed(b) and b.label ~= "Agentodon picker" then result[#result + 1] = b.block_id end
 		end
 	end
 	return result

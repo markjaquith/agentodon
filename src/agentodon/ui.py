@@ -115,7 +115,7 @@ class Input:
 
 
 class App:
-	def __init__(self, rex, session, client, remote=False):
+	def __init__(self, rex, session, client, remote=False, attach_session=True):
 		self.rex, self.session, self.client = rex, session, client
 		self.remote = remote
 		self.model = Model(session)
@@ -126,10 +126,13 @@ class App:
 			self.stream = Subscription(client, self.events)
 			self.server = None
 		else:
+			from .history import History
 			from .visibility import Visibility
 			from .launcher import load_registry
 			attached = load_registry(client).get("sessions", {})
-			self.visibilities = {sid: Visibility(sid) for sid in {session, *attached}}
+			self.visibilities = {sid: Visibility(sid) for sid in ({session, *attached} if attach_session else set(attached))}
+			self.history = History(client)
+			self.history.load(self.model)
 			self.stream = Stream(rex, self.events)
 			self.server = Server(client, self.commands)
 		self.stopped = False
@@ -142,7 +145,7 @@ class App:
 	def refresh_help_bindings(self):
 		if not self.remote:
 			return
-		labels = {"agents_toggle": "toggle sidebar", "agents_next": "next agent", "agents_previous": "previous agent"}
+		labels = {"agents_toggle": "toggle sidebar", "agents_choose": "choose agent", "agents_next": "next agent", "agents_previous": "previous agent"}
 		try:
 			keymap = self.rex.run("-C", self.client, "keymap", "--json")
 			self.help_bindings = [clean(" > ".join(b["keys"]) + ": " + labels[b["action"]]) for b in keymap.get("bindings", []) if b.get("action") in labels]
@@ -155,8 +158,7 @@ class App:
 				request(self.client, {"command": "focus", "block": agent.block_id})
 				return
 			self.rex.focus(agent, self.client)
-			self.model.focus_session = agent.session_id
-			self.model.selected = agent.block_id
+			self.model.view_agent(agent.session_id, agent.block_id)
 			self.error = ""
 
 	def command(self, command):

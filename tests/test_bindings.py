@@ -32,8 +32,9 @@ class BindingTests(unittest.TestCase):
 		self.check_lua('''
 assert(registrations == 0 and next(bindings) == nil)
 module.setup()
-assert(registrations == 3)
+assert(registrations == 4)
 assert(bindings["cmd+b"] == "agents_toggle")
+assert(bindings["cmd+o"] == "agents_choose")
 assert(bindings["alt+j"] == "agents_next")
 assert(bindings["alt+k"] == "agents_previous")
 ''')
@@ -50,7 +51,7 @@ assert(bindings["alt+k"] == "agents_previous")
 	def test_disabling_all_defaults_still_registers_actions(self):
 		self.check_lua('''
 module.setup({keys = false})
-assert(registrations == 3 and next(bindings) == nil)
+assert(registrations == 4 and next(bindings) == nil)
 rex.bind("cmd+shift+b", "agents_toggle")
 assert(bindings["cmd+shift+b"] == "agents_toggle")
 ''')
@@ -60,7 +61,7 @@ assert(bindings["cmd+shift+b"] == "agents_toggle")
 module.setup()
 rex.bind("cmd+b", "another_action")
 module.setup({keys = {toggle = "cmd+shift+b"}})
-assert(registrations == 3)
+assert(registrations == 4)
 assert(bindings["cmd+b"] == "another_action")
 assert(bindings["cmd+shift+b"] == "agents_toggle")
 module.setup({keys = false})
@@ -90,6 +91,22 @@ rex.exec = function(argv)
 end
 rex.json = {decode = function(value) assert(value == "queued"); return {queued = true} end}
 assert(actions.agents_toggle.run({session_id = "session", client_id = "client"}).queued)
+''')
+
+	def test_picker_binding_can_be_overridden_and_receives_pane_context(self):
+		self.check_lua('''
+module.setup({keys = {picker = "cmd+shift+o"}})
+assert(bindings["cmd+o"] == nil and bindings["cmd+shift+o"] == "agents_choose")
+rex.exec = function(argv)
+	assert(argv[3] == "queue-picker")
+	assert(argv[4] == "--session" and argv[5] == "session")
+	assert(argv[8] == "--block" and argv[9] == "pane")
+	return {ok = true, stdout = "queued"}
+end
+rex.json = {decode = function() return {queued = true} end}
+assert(actions.agents_choose.run({session_id="session", client_id="client", block_id="pane"}).queued)
+module.setup({keys = {picker = false}})
+assert(bindings["cmd+o"] == nil and bindings["cmd+shift+o"] == nil)
 ''')
 
 

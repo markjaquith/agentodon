@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_SETTINGS = '''-- Your Agentodon settings. `agentodon setup` preserves this file.
 require("agentodon").setup({
 	-- Override individual defaults, for example:
-	-- keys = { toggle = "cmd+shift+b" },
+	-- keys = { toggle = "cmd+shift+b", picker = "cmd+shift+o" },
 	-- Or set keys = false to register actions without binding any keys.
 })
 '''

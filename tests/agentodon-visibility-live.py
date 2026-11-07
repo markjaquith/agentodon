@@ -79,7 +79,7 @@ def test():
 				assert not inspect()["visible"] and inspect()["pid"] == pid
 				state.write_text("working")
 				wait(lambda: any(a["block_id"] == block and a["state"] == "working" for a in inspect()["agents"]))
-				rex.run("window", "new", "-s", session, "Hidden", "--focus=false", "--json")
+				extra = rex.run("window", "new", "-s", session, "Hidden", "--focus=false", "--json")
 				time.sleep(.25)
 				assert not views(), "A hidden tab acquired a sidebar"
 				request(client, {"command": "toggle"})
@@ -87,8 +87,22 @@ def test():
 				wait(lambda: all(abs(w["layers"][0]["layout"]["split"]["ratio"] - .27) < .000001 for w in rex.api("session.view", session=session)["windows"]))
 				assert inspect()["pid"] == pid and inspect()["connected"]
 				wait(lambda: all("opencode" in rex.run("block", "call", "-s", session, "-b", bid, "format", '{"format":"text","trim":true}')["content"] for bid in views()))
+				# Finishing away from the agent is unviewed, even when its tab
+				# retains a focused pane in the background. Focus acknowledges it.
+				rex.api("session.focus_block", session=session, block_id=extra["block_ids"][0])
+				wait(lambda: inspect()["selected"] != block)
+				state.write_text("done")
+				def completion():
+					return next(a["state"] for a in inspect()["agents"] if a["block_id"] == block)
+				wait(lambda: completion() == "done")
+				rex.api("session.focus_block", session=session, block_id=block)
+				wait(lambda: completion() == "idle")
+				assert any(r["state"] == "done" for r in rex.run("block", "call", "-s", session, "-b", block, "program_status")["records"])
+				rex.api("session.focus_block", session=session, block_id=extra["block_ids"][0])
+				wait(lambda: inspect()["selected"] != block)
+				assert completion() == "idle"
 				assert service.poll() is None and controller.poll() is None
-				print(json.dumps({"same_service_while_hidden": True, "hidden_state_updates": True, "hidden_new_tabs": True, "saved_width_restored": True, "current_state_rendered": True}, indent=2))
+				print(json.dumps({"same_service_while_hidden": True, "hidden_state_updates": True, "hidden_new_tabs": True, "saved_width_restored": True, "current_state_rendered": True, "completion_unviewed_until_focused": True, "viewed_completion_stays_idle": True}, indent=2))
 			finally:
 				if controller:
 					controller.terminate()

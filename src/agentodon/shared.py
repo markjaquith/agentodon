@@ -68,12 +68,14 @@ def serve(app):
 		signal.signal(sig, lambda *_: setattr(app, "stopped", True))
 	app.stream.thread.start()
 	app.server.thread.start()
+	pending_prune = False
 	try:
 		while not app.stopped:
 			dirty = False
 			try:
 				event = app.events.get(timeout=.05)
 				app.model.apply(event)
+				pending_prune |= event.get("type") in {"session", "session_removed", "ready"}
 				dirty = True
 			except queue.Empty:
 				pass
@@ -85,7 +87,12 @@ def serve(app):
 					response.put({"ok": False, "error": str(error)})
 				dirty = True
 			if dirty:
+				if app.model.connected and not app.model.hydrating:
+					app.history.save(app.model)
 				app.server.publish(app.command({"command": "inspect"}))
+			if pending_prune and app.model.connected and not app.model.hydrating:
+				from .launcher import prune_pickers
+				pending_prune = not prune_pickers(app.client, app.model.sessions)
 	finally:
 		app.stream.close()
 		app.server.close()

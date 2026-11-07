@@ -29,35 +29,42 @@ local function navigate(command)
 		rex.client.queue("session.select", {session_id = target.session_id, window_id = target.window_id})
 	end
 end
+local function queued(command)
+	return function(ctx)
+		local argv = {python, main, command}
+		if ctx.session_id then
+			argv[#argv + 1] = "--session"
+			argv[#argv + 1] = ctx.session_id
+		end
+		if ctx.client_id then
+			argv[#argv + 1] = "--client"
+			argv[#argv + 1] = ctx.client_id
+		end
+		if command == "queue-picker" and ctx.block_id then
+			argv[#argv + 1] = "--block"
+			argv[#argv + 1] = ctx.block_id
+		end
+		local result, err = rex.exec(argv, {timeout = 15})
+		assert(result and result.ok, err or (result and result.stderr) or "Agentodon action failed")
+		return assert(rex.json.decode(result.stdout))
+	end
+end
 local function register_actions()
 	rex.action{name = "agents_next", title = "Focus Next Agent", category = "Agents", run = navigate("next")}
 	rex.action{name = "agents_previous", title = "Focus Previous Agent", category = "Agents", run = navigate("previous")}
 	rex.action{
 		name = "agents_toggle", title = "Toggle Agents Sidebar", category = "Agents",
-		run = function(ctx)
-			local argv = {python, main, "queue-toggle"}
-			if ctx.session_id then
-				argv[#argv + 1] = "--session"
-				argv[#argv + 1] = ctx.session_id
-			end
-			if ctx.client_id then
-				argv[#argv + 1] = "--client"
-				argv[#argv + 1] = ctx.client_id
-			end
-			-- Startup can issue layout RPCs: run it outside this key action's chain.
-			local result, err = rex.exec(argv, {timeout = 15})
-			assert(result and result.ok, err or (result and result.stderr) or "Sidebar toggle failed")
-			return assert(rex.json.decode(result.stdout))
-		end,
+		run = queued("queue-toggle"),
 	}
+	rex.action{name = "agents_choose", title = "Choose Agent", category = "Agents", run = queued("queue-picker")}
 end
 
 local module = {}
 local registered = false
 local bound = {}
-local defaults = {toggle = "cmd+b", next = "alt+j", previous = "alt+k"}
-local actions = {toggle = "agents_toggle", next = "agents_next", previous = "agents_previous"}
-local order = {"toggle", "next", "previous"}
+local defaults = {toggle = "cmd+b", picker = "cmd+o", next = "alt+j", previous = "alt+k"}
+local actions = {toggle = "agents_toggle", picker = "agents_choose", next = "agents_next", previous = "agents_previous"}
+local order = {"toggle", "picker", "next", "previous"}
 
 function module.setup(options)
 	if options == nil then options = {} end
