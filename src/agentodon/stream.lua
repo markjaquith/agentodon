@@ -20,6 +20,10 @@ local function block(sid, bid)
 	end
 end
 local function session(sid)
+	if not known[sid] then
+		assert(rex.session.attach({ session_id = sid }))
+		known[sid] = {}
+	end
 	local view = rex.session.view({ session_id = sid })
 	if not view then
 		return
