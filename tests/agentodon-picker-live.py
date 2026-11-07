@@ -11,7 +11,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from agentodon.control import request
-from agentodon.launcher import load_registry
+from agentodon.launcher import load_registry, sidebar_blocks, start, stop
 from agentodon.picker import LABEL, finish_picker, fzf_executable, open_picker
 from agentodon.transport import Rex
 
@@ -42,6 +42,7 @@ def main():
 				b["block_id"]
 				for w in rex.api("session.view", session=session)["windows"]
 				for layer in w["layers"]
+				if layer.get("kind") == "floating"
 				for b in layer["blocks"]
 				if b.get("label") == LABEL
 			),
@@ -160,6 +161,16 @@ def main():
 			for action in ("agents_next", "agents_previous"):
 				rex.run("-C", client, "do", action, "-s", sid, "-b", target_block, "--json")
 				assert inspect()["selected"] == target_block, "Navigation left the local session"
+			# The docked sidebar and floating picker share a display name, not ownership.
+			start(rex, sid, client)
+			pane = invoke(sid, host_block)
+			request(client, {"command": "hide", "session": sid})
+			wait(lambda: not sidebar_blocks(rex.api("session.view", session=sid)))
+			assert popup(sid) == pane, "Hiding the sidebar closed the picker"
+			stop(rex, client, sid)
+			assert popup(sid) == pane, "Stopping the sidebar closed the picker"
+			write(sid, pane, "\x1b")
+			wait(lambda: popup(sid) is None)
 			assert inspect()["pid"] == before["pid"]
 			print(
 				json.dumps(
@@ -173,6 +184,7 @@ def main():
 						"enter_focuses_same_session_agent": True,
 						"foreign_session_agents_hidden": True,
 						"navigation_wraps_within_session": True,
+						"picker_survives_sidebar_hide_and_stop": True,
 						"completion_acknowledged": True,
 						"sidebar_not_enabled": True,
 						"same_service": True,

@@ -21,7 +21,8 @@ from .model import Agent, clean, palette, scope_snapshot
 from .shared import Subscription
 from .ui import color
 
-LABEL = "Agentodon picker"
+LABEL = "Agents"
+PICKER_LABELS = {LABEL, "Agentodon picker"}
 VIEWS = ("attention", "working", "all")
 
 
@@ -373,7 +374,7 @@ def open_picker(rex, session, client, block=None):
 			raise RuntimeError("The picker target tab no longer exists")
 		for layer in window["layers"]:
 			for b in layer["blocks"]:
-				if layer.get("kind") == "floating" and b.get("label") == LABEL:
+				if layer.get("kind") == "floating" and b.get("label") in PICKER_LABELS:
 					registry = load_registry(client)
 					registry["service_pid"] = active["pid"]
 					registry.setdefault("pickers", {})[layer["layer_id"]] = {
@@ -449,7 +450,7 @@ def finish_picker(rex, session, client, layer, selected=None):
 		exists = any(
 			candidate_layer["layer_id"] == layer
 			and any(
-				b["block_id"] == entry["block_id"] and b.get("label") == LABEL
+				b["block_id"] == entry["block_id"] and b.get("label") in PICKER_LABELS
 				for b in candidate_layer["blocks"]
 			)
 			for w in view["windows"]
@@ -475,7 +476,7 @@ def run_picker(rex, session, client, fzf=None):
 			for candidate_layer in w["layers"]
 			if candidate_layer.get("kind") == "floating"
 			and any(
-				b["block_id"] == block and b.get("label") == LABEL
+				b["block_id"] == block and b.get("label") in PICKER_LABELS
 				for b in candidate_layer["blocks"]
 			)
 		),

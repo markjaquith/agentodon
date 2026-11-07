@@ -17,6 +17,18 @@ HERE = Path(__file__).resolve().parent
 LABELS = {"Sidebar", "Sidebar slot", "Agents sidebar", "Agents"}
 
 
+def sidebar_blocks(view):
+	"""Floating pickers may share the sidebar's display label, but not its layout."""
+	return [
+		block
+		for window in view["windows"]
+		for layer in window["layers"]
+		if layer.get("kind") != "floating"
+		for block in layer["blocks"]
+		if block.get("label") in LABELS
+	]
+
+
 def pointer_helper():
 	if sys.platform != "darwin":
 		raise RuntimeError("Agentodon currently supports Rex on macOS")
@@ -237,12 +249,7 @@ def attach(rex, session, client, replace, width):
 		raise RuntimeError("Open a work tab in this session first")
 	if width is not None and not 0 < width < 1:
 		raise RuntimeError("--width must be a fraction between zero and one")
-	if replace and not any(
-		b["block_id"] == replace and b.get("label") in LABELS
-		for w in view["windows"]
-		for layer in w["layers"]
-		for b in layer["blocks"]
-	):
+	if replace and not any(b["block_id"] == replace for b in sidebar_blocks(view)):
 		raise RuntimeError("--replace must name an existing sidebar, not a work pane")
 	registry = load_registry(client)
 	previous = registry["sessions"].get(session, {})
@@ -252,13 +259,7 @@ def attach(rex, session, client, replace, width):
 		and session in active.get("session_visibility", {})
 		and controller_alive(previous.get("layout_pid"), session)
 	):
-		panels = [
-			b["block_id"]
-			for w in view["windows"]
-			for layer in w["layers"]
-			for b in layer["blocks"]
-			if b.get("label") == "Agents"
-		]
+		panels = [b["block_id"] for b in sidebar_blocks(view) if b.get("label") == "Agents"]
 		return {
 			**previous,
 			"sidebar": panels[0] if panels else None,
@@ -272,13 +273,7 @@ def attach(rex, session, client, replace, width):
 		state.write_text(json.dumps({"ratio": width if width is not None else 0.2}) + "\n")
 	helper = pointer_helper()
 	service = controller = None
-	previous_panels = {
-		b["block_id"]
-		for w in view["windows"]
-		for layer in w["layers"]
-		for b in layer["blocks"]
-		if b.get("label") in LABELS
-	}
+	previous_panels = {b["block_id"] for b in sidebar_blocks(view)}
 	was_attached = active and session in active.get("session_visibility", {})
 	try:
 		if not active:
@@ -314,13 +309,7 @@ def attach(rex, session, client, replace, width):
 			if controller.poll() is not None:
 				raise RuntimeError((directory / "layout.log").read_text())
 			current = rex.api("session.view", session=session)
-			panels = [
-				b["block_id"]
-				for w in current["windows"]
-				for layer in w["layers"]
-				for b in layer["blocks"]
-				if b.get("label") == "Agents"
-			]
+			panels = [b["block_id"] for b in sidebar_blocks(current) if b.get("label") == "Agents"]
 			visible = request(client, {"command": "inspect", "session": session})["visible"]
 			if not visible or len(panels) == len(current["windows"]):
 				sidebar = panels[0] if panels else None
@@ -339,14 +328,9 @@ def attach(rex, session, client, replace, width):
 			controller.wait(timeout=5)
 		try:
 			current = rex.api("session.view", session=session)
-			for window in current["windows"]:
-				for layer in window["layers"]:
-					for block in layer["blocks"]:
-						if (
-							block.get("label") == "Agents"
-							and block["block_id"] not in previous_panels
-						):
-							rex.api("block.close", session=session, block_id=block["block_id"])
+			for block in sidebar_blocks(current):
+				if block.get("label") == "Agents" and block["block_id"] not in previous_panels:
+					rex.api("block.close", session=session, block_id=block["block_id"])
 		except RuntimeError:
 			pass
 		if not was_attached:
@@ -373,11 +357,8 @@ def detach(rex, client, registry, session):
 		view = rex.api("session.view", session=session)
 	except RuntimeError:
 		view = {"windows": []}
-	for w in view["windows"]:
-		for layer in w["layers"]:
-			for block in layer["blocks"]:
-				if block.get("label") in LABELS:
-					rex.api("block.close", session=session, block_id=block["block_id"])
+	for block in sidebar_blocks(view):
+		rex.api("block.close", session=session, block_id=block["block_id"])
 	registry["sessions"].pop(session)
 	save_registry(client, registry)
 

@@ -217,7 +217,7 @@ maintain = function()
 		for _, w in ipairs(view().windows or {}) do
 			for _, layer in ipairs(w.layers or {}) do
 				for _, b in ipairs(layer.blocks or {}) do
-					if managed(b) then
+					if layer.kind ~= "floating" and managed(b) then
 						assert(
 							rex.call(
 								"block.close",
