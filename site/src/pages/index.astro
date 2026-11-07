@@ -1,0 +1,112 @@
+---
+const github = "https://github.com/markjaquith/agentodon"
+const canonical = new URL(import.meta.env.BASE_URL, Astro.site)
+const screenshots: {
+	title: string
+	shortcut: string
+	src: string | null
+	alt: string
+}[] = [
+	{
+		title: "Sidebar",
+		shortcut: "⌘ B",
+		src: null,
+		alt: "Agentodon’s sidebar showing agent status in Rex.",
+	},
+	{
+		title: "Switcher",
+		shortcut: "⌘ O",
+		src: null,
+		alt: "Agentodon’s floating agent switcher in Rex.",
+	},
+]
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width" />
+		<title>Agentodon — Your agent sidebar and switcher for Rex</title>
+		<meta name="description" content="Your agent sidebar and switcher for Rex." />
+		<link rel="canonical" href={canonical} />
+		<link rel="icon" type="image/svg+xml" href={`${import.meta.env.BASE_URL}favicon.svg`} />
+		<meta property="og:title" content="Agentodon" />
+		<meta property="og:description" content="Your agent sidebar and switcher for Rex." />
+		<meta property="og:type" content="website" />
+		<meta property="og:url" content={canonical} />
+	</head>
+	<body>
+		<main>
+			<header>
+				<div class="wordmark"><span class="dot" aria-hidden="true"></span> Agentodon</div>
+				<span class="platform">macOS · MIT</span>
+			</header>
+
+			<section class="intro" aria-labelledby="title">
+				<h1 id="title">Agentodon</h1>
+				<p>Your agent sidebar and switcher for Rex.</p>
+				<a class="github" href={github}>GitHub <span aria-hidden="true">↗</span></a>
+			</section>
+
+			<section class="screenshots" aria-label="Screenshots">
+				{screenshots.map(({ title, shortcut, src, alt }) => (
+					<figure>
+						<figcaption><span>{title}</span><kbd>{shortcut}</kbd></figcaption>
+						{src ? (
+							<a class="screenshot" href={src} aria-label={`View full ${title.toLowerCase()} screenshot`}>
+								<img src={src} alt={alt} width="1200" height="900" loading="lazy" />
+							</a>
+						) : (
+							<div class="placeholder" role="img" aria-label={`${title} screenshot placeholder`}>
+								<span>{title} screenshot</span>
+								<small>Coming soon.</small>
+							</div>
+						)}
+					</figure>
+				))}
+			</section>
+
+			<footer>
+				<span>© 2026 Mark Jaquith</span>
+				<a href={`${github}/blob/main/LICENSE`}>MIT license</a>
+			</footer>
+		</main>
+	</body>
+</html>
+
+<style>
+	:global(*) { box-sizing: border-box; }
+	:global(html) { background: #f6f5f0; color: #202820; color-scheme: light; }
+	:global(body) { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+	:global(a) { color: inherit; text-underline-offset: 0.25em; }
+	:global(a:hover) { color: #246b46; }
+	:global(a:focus-visible) { outline: 3px solid #246b46; outline-offset: 5px; border-radius: 2px; }
+	main { width: min(100% - 3rem, 1024px); margin: auto; }
+	header { display: flex; justify-content: space-between; align-items: center; padding: 2rem 0; border-bottom: 1px solid #dce0d7; }
+	.wordmark { display: flex; align-items: center; gap: 0.65rem; font-size: 0.95rem; font-weight: 600; }
+	.dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: #35754e; }
+	.platform { color: #626b60; font-size: 0.8rem; }
+	.intro { padding: clamp(3rem, 9vw, 6rem) 0 4rem; }
+	h1 { margin: 0 0 1.25rem; font: 500 clamp(3.7rem, 11vw, 7rem)/1 Georgia, "Times New Roman", serif; letter-spacing: -0.065em; }
+	.intro p { margin: 0 0 1.75rem; max-width: 30rem; font-size: clamp(1.2rem, 3vw, 1.65rem); line-height: 1.45; letter-spacing: -0.025em; }
+	.github { display: inline-flex; gap: 0.75rem; align-items: center; color: #246b46; font-weight: 600; font-size: 1rem; text-decoration-thickness: 1px; }
+	.screenshots { display: grid; grid-template-columns: 0.85fr 1.4fr; gap: 2rem; }
+	figure { margin: 0; min-width: 0; }
+	figcaption { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; font-size: 0.85rem; }
+	kbd { border: 1px solid #d4d9ce; border-bottom-width: 2px; padding: 0.15rem 0.45rem; border-radius: 4px; font: 0.75rem ui-monospace, monospace; color: #626b60; }
+	.placeholder, .screenshot { height: 340px; border-radius: 8px; }
+	.placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.6rem; border: 1px dashed #c9d1c1; color: #626b60; }
+	.placeholder small { font-size: 0.75rem; color: #747e71; }
+	.screenshot { display: flex; align-items: center; justify-content: center; overflow: hidden; background: #24273a; border: 1px solid #32364c; }
+	.screenshot img { display: block; width: 100%; height: 100%; object-fit: contain; }
+	footer { display: flex; justify-content: space-between; gap: 1rem; margin: 4rem 0 2rem; padding-top: 1.25rem; border-top: 1px solid #dce0d7; color: #626b60; font-size: 0.75rem; }
+	@media (max-width: 640px) {
+		main { width: calc(100% - 2rem); }
+		header { padding: 1.4rem 0; }
+		.intro { padding: 3.5rem 0 3rem; }
+		.screenshots { grid-template-columns: 1fr; gap: 2rem; }
+		.placeholder, .screenshot { height: 300px; }
+		footer { margin-top: 3rem; }
+	}
+</style>
