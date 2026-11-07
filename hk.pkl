@@ -1,0 +1,54 @@
+amends "package://github.com/jdx/hk/releases/download/v2.5.0/hk@2.5.0#/Config.pkl"
+
+local formatters = new Mapping<String, Step> {
+	["python-format"] {
+		glob = "*.py"
+		check = "ruff format --check {{files}}"
+		fix = "ruff format {{files}}"
+	}
+	["lua-format"] {
+		glob = "*.lua"
+		check = "stylua --check {{files}}"
+		fix = "stylua {{files}}"
+	}
+	["web-format"] {
+		glob = List("*.astro", "*.mjs", "*.json", "*.yml", "*.md")
+		exclude = List("site/package-lock.json")
+		check = "oxfmt --check {{files}}"
+		fix = "oxfmt --write {{files}}"
+	}
+}
+
+local checks = (formatters) {
+	["python-lint"] {
+		glob = "*.py"
+		check = "ruff check {{files}}"
+	}
+	["hook-config"] {
+		glob = "hk.pkl"
+		check = "hk validate"
+	}
+}
+
+hooks {
+	["pre-commit"] {
+		fix = true
+		stash = "patch-file"
+		steps = formatters
+	}
+	["pre-push"] {
+		steps {
+			["lint"] {
+				// The repository is small; check everything, including first pushes.
+				check = "hk check --all"
+			}
+		}
+	}
+	["fix"] {
+		fix = true
+		steps = formatters
+	}
+	["check"] {
+		steps = checks
+	}
+}

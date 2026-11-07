@@ -78,12 +78,26 @@ uv tool uninstall agentodon
 
 ## Development
 
+Install [mise](https://mise.jdx.dev/), then set up the development tools and hooks:
+
+```sh
+mise install
+mise exec -- hk install --mise
+```
+
+Pre-commit formats changed Python, Lua, and site/docs files. Pre-push checks
+formatting and Python lint without changing files. Run `mise exec -- hk check --all`
+to check everything, or `mise exec -- hk fix --all` to format it.
+
 ```sh
 uv tool install --editable .
 agentodon setup
 python3 -m unittest discover -s tests -v
 uv build
 ```
+
+GitHub Actions runs lint, offline tests on Python 3.11 and 3.14, package builds,
+and the site build/tests. Live Rex tests are manual only.
 
 See [`site/README.md`](site/README.md) for the website.
 

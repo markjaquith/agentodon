@@ -1,0 +1,7 @@
+[tools]
+hk = "2.5.0"
+pkl = "0.32.1"
+ruff = "0.17.4"
+stylua = "2.6.0"
+node = "24"
+"npm:oxfmt" = "0.77.0"
