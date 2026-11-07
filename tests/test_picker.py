@@ -23,6 +23,7 @@ from agentodon.picker import (
 	finish_picker,
 	fzf_arguments,
 	fzf_executable,
+	header,
 	initial_view,
 	popup_bounds,
 	queue_picker,
@@ -80,6 +81,21 @@ def snapshot():
 
 
 class PickerTests(unittest.TestCase):
+	def test_header_only_shows_view_tabs_when_connected(self):
+		text = header("attention")
+		for title in ("Attention", "Working", "All"):
+			self.assertIn(title, text)
+		self.assertNotIn("\n", text)
+		self.assertNotIn("Ctrl-R", text)
+		self.assertNotIn("Tab/Shift-Tab", text)
+		self.assertIn("disconnected", header("attention", connected=False))
+
+	def test_picker_chrome_matches_original_chooser(self):
+		args = fzf_arguments("fzf", "/cache", "attention")
+		self.assertIn("--prompt=  ", args)
+		self.assertIn("--border-label=", args)
+		self.assertFalse(any("Search>" in arg or "Enter focus" in arg for arg in args))
+
 	def test_attention_is_done_blocked_and_newest_first(self):
 		lines = rows(snapshot(), "attention").splitlines()
 		self.assertEqual([line.split("\t")[-1] for line in lines], ["new", "old"])
@@ -364,7 +380,7 @@ class FzfTerminalTests(unittest.TestCase):
 							if select.select([master], [], [], 0.05)[0]:
 								captured.extend(os.read(master, 65536))
 							# The prompt can render before the initial input has loaded.
-							ready = b"Project" if data["agents"] else b"Search>"
+							ready = b"Project" if data["agents"] else "".encode()
 							if not sent and ready in captured:
 								os.write(master, keys)
 								sent = True

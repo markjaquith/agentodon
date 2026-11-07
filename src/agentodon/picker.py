@@ -96,12 +96,10 @@ def header(view, connected=True):
 			"\x1b[1;38;2;30;32;48;48;2;138;173;244m" if name == view else "\x1b[38;2;128;135;162m"
 		)
 		labels.append(style + " " + name.title() + " \x1b[0m")
-	help = "Tab/Shift-Tab views · Ctrl-R refresh · Enter focus · Esc cancel"
-	return (
-		" ".join(labels)
-		+ "\n"
-		+ (help if connected else "Agentodon disconnected · waiting to reconnect")
-	)
+	text = " ".join(labels)
+	if not connected:
+		text += "\nAgentodon disconnected · waiting to reconnect"
+	return text
 
 
 class Cache:
@@ -217,8 +215,8 @@ def fzf_arguments(executable, directory, active, connected=True):
 		"--info=hidden",
 		"--no-multi",
 		"--border=rounded",
-		"--border-label= Agents ",
-		"--prompt=Search> ",
+		"--border-label=",
+		"--prompt=  ",
 		"--color=" + theme,
 		"--header=" + header(active, connected),
 		"--bind=tab:transform:" + command("next"),

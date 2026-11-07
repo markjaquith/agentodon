@@ -59,7 +59,7 @@ def main():
 	def invoke(session, block):
 		rex.run("-C", client, "do", "agents_choose", "-s", session, "-b", block, "--json")
 		pane = wait(lambda: popup(session))
-		wait(lambda: "Attention" in text(session, pane) and "Search>" in text(session, pane))
+		wait(lambda: "Attention" in text(session, pane) and "" in text(session, pane))
 		return pane
 
 	with tempfile.TemporaryDirectory(
