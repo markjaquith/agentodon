@@ -22,6 +22,7 @@ from agentodon.launcher import load_registry, registry_path
 import agentodon.launcher as launcher
 from unittest.mock import patch
 from agentodon.ui import App
+from agentodon.service import Service
 import queue
 from agentodon.transport import Rex
 
@@ -336,8 +337,8 @@ class CompletionTests(unittest.TestCase):
 
 	def test_click_focus_acknowledges_shared_model(self):
 		self.status("done")
-		app = object.__new__(App)
-		app.remote, app.model, app.client = False, self.model, "app"
+		app = object.__new__(Service)
+		app.model, app.client = self.model, "app"
 
 		class RexFocus:
 			def focus(self, *_):
@@ -448,7 +449,7 @@ class RenderTests(unittest.TestCase):
 
 	def test_help_uses_actual_remapped_keys(self):
 		app = object.__new__(App)
-		app.remote, app.client = True, "app"
+		app.client = "app"
 
 		class RexKeymap:
 			def run(self, *_):
@@ -508,8 +509,7 @@ class VisibilityTests(unittest.TestCase):
 
 	def test_toggle_does_not_change_agent_model_or_stop_service(self):
 		with tempfile.TemporaryDirectory() as root:
-			app = object.__new__(App)
-			app.remote = False
+			app = object.__new__(Service)
 			app.model = Model("session-1")
 			app.model.apply(session())
 			app.model.apply(agent())
@@ -529,8 +529,7 @@ class VisibilityTests(unittest.TestCase):
 
 	def test_visibility_is_independent_and_unattached_windows_cannot_toggle(self):
 		with tempfile.TemporaryDirectory() as root:
-			app = object.__new__(App)
-			app.remote = False
+			app = object.__new__(Service)
 			app.session = "a"
 			app.visibilities = {
 				sid: Visibility(sid, Path(root) / f"{sid}.json") for sid in ["a", "b"]
@@ -661,19 +660,38 @@ class TerminalTests(unittest.TestCase):
 	def test_real_pty_controls_socket_and_terminal_restore(self):
 		client = "test-" + uuid.uuid4().hex
 		program = """
-import sys, threading, termios
+import sys, threading, termios, queue
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from agentodon import ui
-class Feed:
-    def __init__(self, rex, events):
-        self.thread = threading.Thread(target=lambda: events.put({"type":"ready"}))
-    def close(self):
-        self.thread.join()
-ui.Stream = Feed
-app = ui.App(object(), "session-test", sys.argv[2])
+from agentodon.control import Server
+snapshot = {"connected": True, "selected": None, "agents": []}
+commands = queue.Queue()
+server = Server(sys.argv[2], commands)
+server.thread.start()
+server.publish(snapshot)
+stopped = threading.Event()
+def respond():
+    while not stopped.is_set():
+        try:
+            command, response = commands.get(timeout=.05)
+        except queue.Empty:
+            continue
+        result = snapshot if command["command"] == "inspect" else {"block_id": None}
+        response.put({"ok": True, "result": result})
+responder = threading.Thread(target=respond)
+responder.start()
+class Rex:
+    def run(self, *_):
+        return {"bindings": []}
+app = ui.App(Rex(), "session-test", sys.argv[2])
 Path(sys.argv[3]).write_text(repr(termios.tcgetattr(0)))
-app.run()
+try:
+    app.run()
+finally:
+    stopped.set()
+    responder.join()
+    server.close()
 """
 		master, slave = os.openpty()
 		baseline_fd, baseline_name = tempfile.mkstemp(prefix="rex-agents-terminal-")

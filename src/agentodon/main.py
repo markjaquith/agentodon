@@ -112,12 +112,12 @@ def main():
 	if args.command in {"start", "ui", "serve"} and not args.session:
 		parser.error("Use --session, or run inside the Rex session to attach to")
 	if args.command == "ui":
-		App(rex, args.session, client, remote=True).run()
+		App(rex, args.session, client).run()
 		return
 	if args.command == "serve":
-		from .shared import serve
+		from .service import Service
 
-		serve(App(rex, args.session, client, attach_session=not args.no_attach))
+		Service(rex, args.session, client, attach_session=not args.no_attach).run()
 		return
 	if args.command == "start":
 		result = start(rex, args.session, client, args.replace, args.width)

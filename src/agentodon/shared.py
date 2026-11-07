@@ -3,7 +3,6 @@
 import json
 import os
 import queue
-import signal
 import socket
 import threading
 
@@ -59,46 +58,6 @@ class Subscription:
 			except OSError:
 				pass
 		self.thread.join(timeout=2)
-
-
-def serve(app):
-	"""Reuse command dispatch, but keep ownership outside any terminal pane."""
-	signals = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
-	for sig in signals:
-		signal.signal(sig, lambda *_: setattr(app, "stopped", True))
-	app.stream.thread.start()
-	app.server.thread.start()
-	pending_prune = False
-	try:
-		while not app.stopped:
-			dirty = False
-			try:
-				event = app.events.get(timeout=0.05)
-				app.model.apply(event)
-				pending_prune |= event.get("type") in {"session", "session_removed", "ready"}
-				dirty = True
-			except queue.Empty:
-				pass
-			while not app.commands.empty():
-				command, response = app.commands.get_nowait()
-				try:
-					response.put({"ok": True, "result": app.command(command)})
-				except (RuntimeError, OSError, ValueError) as error:
-					response.put({"ok": False, "error": str(error)})
-				dirty = True
-			if dirty:
-				if app.model.connected and not app.model.hydrating:
-					app.history.save(app.model)
-				app.server.publish(app.command({"command": "inspect"}))
-			if pending_prune and app.model.connected and not app.model.hydrating:
-				from .launcher import prune_pickers
-
-				pending_prune = not prune_pickers(app.client, app.model.sessions)
-	finally:
-		app.stream.close()
-		app.server.close()
-		for sig, handler in signals.items():
-			signal.signal(sig, handler)
 
 
 def watch_visibility(client, session=None):

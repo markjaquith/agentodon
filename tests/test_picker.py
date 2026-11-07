@@ -31,7 +31,7 @@ from agentodon.picker import (
 	window_for,
 )
 from agentodon.launcher import boot_service, prune_pickers
-from agentodon.ui import App
+from agentodon.service import Service
 
 
 def snapshot():
@@ -164,7 +164,9 @@ class PickerTests(unittest.TestCase):
 				fzf_executable()
 
 	def test_picker_service_can_start_without_attaching_a_sidebar(self):
-		app = App(object(), "unattached-session", "test-" + uuid.uuid4().hex, attach_session=False)
+		app = Service(
+			object(), "unattached-session", "test-" + uuid.uuid4().hex, attach_session=False
+		)
 		app.server.thread.start()
 		try:
 			self.assertEqual(app.command({"command": "inspect"})["session_visibility"], {})

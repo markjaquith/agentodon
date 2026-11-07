@@ -1,7 +1,6 @@
 """Small mouse-first terminal surface; all model updates happen outside render."""
 
 import codecs
-from dataclasses import asdict
 import os
 import queue
 import re
@@ -13,9 +12,9 @@ import termios
 import tty
 import unicodedata
 
-from .control import Server, request
-from .model import Model, clean, palette
-from .transport import Stream
+from .control import request
+from .model import clean, palette
+from .shared import SnapshotModel, Subscription
 
 
 def cells(text):
@@ -167,31 +166,11 @@ class Input:
 
 
 class App:
-	def __init__(self, rex, session, client, remote=False, attach_session=True):
+	def __init__(self, rex, session, client):
 		self.rex, self.session, self.client = rex, session, client
-		self.remote = remote
-		self.model = Model(session)
-		self.events, self.commands = queue.Queue(), queue.Queue()
-		if remote:
-			from .shared import SnapshotModel, Subscription
-
-			self.model = SnapshotModel()
-			self.stream = Subscription(client, self.events)
-			self.server = None
-		else:
-			from .history import History
-			from .visibility import Visibility
-			from .launcher import load_registry
-
-			attached = load_registry(client).get("sessions", {})
-			self.visibilities = {
-				sid: Visibility(sid)
-				for sid in ({session, *attached} if attach_session else set(attached))
-			}
-			self.history = History(client)
-			self.history.load(self.model)
-			self.stream = Stream(rex, self.events)
-			self.server = Server(client, self.commands)
+		self.model = SnapshotModel()
+		self.events = queue.Queue()
+		self.stream = Subscription(client, self.events)
 		self.stopped = False
 		self.offset, self.help_open, self.error = 0, False, ""
 		self.colors = palette()
@@ -200,8 +179,6 @@ class App:
 		self.help_bindings = []
 
 	def refresh_help_bindings(self):
-		if not self.remote:
-			return
 		labels = {
 			"agents_toggle": "toggle sidebar",
 			"agents_choose": "choose agent",
@@ -220,64 +197,11 @@ class App:
 
 	def focus(self, agent):
 		if agent:
-			if self.remote:
-				request(self.client, {"command": "focus", "block": agent.block_id})
-				return
-			self.rex.focus(agent, self.client)
-			self.model.view_agent(agent.session_id, agent.block_id)
+			self.command({"command": "focus", "block": agent.block_id})
 			self.error = ""
 
 	def command(self, command):
-		if self.remote:
-			return request(self.client, command)
-		kind = command.get("command")
-		session = command.get("session")
-		if kind == "attach":
-			from .visibility import Visibility
-
-			if not isinstance(session, str) or not session:
-				raise RuntimeError("Choose a session to attach")
-			if session not in self.visibilities:
-				self.visibilities[session] = Visibility(session)
-			return self.command({"command": "inspect", "session": session})
-		if kind == "detach":
-			self.visibilities.pop(session, None)
-			return {"session_id": session, "attached": False}
-		if kind == "inspect":
-			states = {sid: state.visible for sid, state in self.visibilities.items()}
-			return {
-				**self.model.snapshot(),
-				"session_id": session or self.session,
-				"pid": os.getpid(),
-				"visible": states.get(session or self.session),
-				"session_visibility": states,
-			}
-		if kind in {"toggle", "show", "hide"}:
-			if session is None and len(self.visibilities) == 1:
-				session = next(iter(self.visibilities))
-			if session not in self.visibilities:
-				raise RuntimeError("Run agentodon start in this window first, or specify --session")
-			state = self.visibilities[session]
-			return state.set(not state.visible if kind == "toggle" else kind == "show")
-		if kind in {"next", "previous"}:
-			agent = self.model.navigate(1 if kind == "next" else -1, command.get("block"))
-			self.focus(agent)
-			return {"block_id": agent.block_id if agent else None}
-		if kind in {"resolve-next", "resolve-previous"}:
-			agent = self.model.navigate(1 if kind == "resolve-next" else -1, command.get("block"))
-			return asdict(agent) if agent else None
-		if kind == "focus":
-			agent = next(
-				(a for a in self.model.entries() if a.block_id == command.get("block")), None
-			)
-			if not agent:
-				raise RuntimeError("Agent no longer exists")
-			self.focus(agent)
-			return {"block_id": agent.block_id}
-		if kind == "quit":
-			self.stopped = True
-			return None
-		raise RuntimeError("Unknown sidebar command")
+		return request(self.client, command)
 
 	def run(self):
 		fd = sys.stdin.fileno()
@@ -295,24 +219,11 @@ class App:
 			)
 			sys.stdout.flush()
 			self.stream.thread.start()
-			if self.server:
-				self.server.thread.start()
 			dirty, old_size, old_selection = True, None, None
 			while not self.stopped:
 				while not self.events.empty():
 					event = self.events.get_nowait()
 					self.model.apply(event)
-					if event.get("type") == "disconnected" and event.get("error"):
-						self.error = clean(event["error"])
-					elif event.get("type") == "ready":
-						self.error = ""
-					dirty = True
-				while not self.commands.empty():
-					command, response = self.commands.get_nowait()
-					try:
-						response.put({"ok": True, "result": self.command(command)})
-					except (RuntimeError, OSError, ValueError) as error:
-						response.put({"ok": False, "error": str(error)})
 					dirty = True
 				size = shutil.get_terminal_size()
 				size_changed = size != old_size
@@ -378,8 +289,6 @@ class App:
 					dirty = True
 		finally:
 			self.stream.close()
-			if self.server:
-				self.server.close()
 			sys.stdout.write("\x1b[?1000l\x1b[?1006l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l")
 			sys.stdout.flush()
 			termios.tcsetattr(fd, termios.TCSADRAIN, original)

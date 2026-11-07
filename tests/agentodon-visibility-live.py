@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from agentodon.control import request
 from agentodon.launcher import HERE, pointer_helper
-from agentodon.shared import serve, watch_visibility
+from agentodon.shared import watch_visibility
+from agentodon.service import Service
 from agentodon.transport import Rex
 from agentodon.ui import App
 
@@ -29,9 +30,9 @@ def worker():
 	if args.command == "watch-visibility":
 		watch_visibility(args.client, args.session)
 	elif args.command == "ui":
-		App(Rex(), args.session, args.client, remote=True).run()
+		App(Rex(), args.session, args.client).run()
 	elif args.command == "serve":
-		serve(App(Rex(), args.session, args.client))
+		Service(Rex(), args.session, args.client).run()
 
 
 def test():
