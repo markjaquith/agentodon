@@ -17,6 +17,7 @@ def state_root():
 def socket_path(client):
 	# Keep Unix socket paths below macOS's small sockaddr_un limit.
 	import hashlib
+
 	key = hashlib.sha256(client.encode()).hexdigest()[:16]
 	root = Path(os.environ.get("TMPDIR", "/tmp")) / f"agentodon-{os.getuid()}"
 	root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -62,7 +63,7 @@ class Server:
 		self.socket.bind(str(self.path))
 		self.path.chmod(0o600)
 		self.socket.listen(8)
-		self.socket.settimeout(.25)
+		self.socket.settimeout(0.25)
 		self.thread = threading.Thread(target=self.run, daemon=True)
 
 	def run(self):
@@ -100,7 +101,7 @@ class Server:
 							subscriber.put_nowait(self.latest)
 					while not self.stopped.is_set():
 						try:
-							snapshot = subscriber.get(timeout=.25)
+							snapshot = subscriber.get(timeout=0.25)
 						except queue.Empty:
 							continue
 						connection.sendall(json.dumps(snapshot).encode() + b"\n")

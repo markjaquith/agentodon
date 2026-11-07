@@ -27,11 +27,43 @@ from agentodon.transport import Rex
 
 
 def session(label="dotfiles", tab="Idle", block="agent-1", revision=1):
-	return {"type": "session", "view": {"session_id": "session-1", "label": label, "revision": revision, "active_window_id": "tab-1", "windows": [{"window_id": "tab-1", "label": tab, "focused_block_id": block, "layers": [{"blocks": [{"block_id": "agent-1", "label": "shell"}, {"block_id": "agent-2", "label": "shell"}, {"block_id": "sidebar", "label": "Sidebar"}]}]}]}}
+	return {
+		"type": "session",
+		"view": {
+			"session_id": "session-1",
+			"label": label,
+			"revision": revision,
+			"active_window_id": "tab-1",
+			"windows": [
+				{
+					"window_id": "tab-1",
+					"label": tab,
+					"focused_block_id": block,
+					"layers": [
+						{
+							"blocks": [
+								{"block_id": "agent-1", "label": "shell"},
+								{"block_id": "agent-2", "label": "shell"},
+								{"block_id": "sidebar", "label": "Sidebar"},
+							]
+						}
+					],
+				}
+			],
+		},
+	}
 
 
 def agent(block="agent-1", state="idle", app="opencode"):
-	return {"type": "block", "session_id": "session-1", "block_id": block, "info": {"process": {"last_exit": None, "foreground": {"name": app}}, "status": {"records": [{"app": app, "state": state}]}}}
+	return {
+		"type": "block",
+		"session_id": "session-1",
+		"block_id": block,
+		"info": {
+			"process": {"last_exit": None, "foreground": {"name": app}},
+			"status": {"records": [{"app": app, "state": state}]},
+		},
+	}
 
 
 class ModelTests(unittest.TestCase):
@@ -45,17 +77,24 @@ class ModelTests(unittest.TestCase):
 		self.model.apply(session(tab="Blocked", revision=2))
 		self.model.apply(agent(state="working"))
 		entry = self.model.entries()[0]
-		self.assertEqual((entry.workspace, entry.tab, entry.process, entry.state), ("dotfiles", "Blocked", "opencode", "working"))
+		self.assertEqual(
+			(entry.workspace, entry.tab, entry.process, entry.state),
+			("dotfiles", "Blocked", "opencode", "working"),
+		)
 
 	def test_all_statuses_and_unknown(self):
 		self.model.apply(session(block="agent-2", revision=2))
 		for state in ["idle", "working", "blocked", "done", "error", "future-state"]:
 			self.model.apply(agent(state=state))
-			self.assertEqual(self.model.entries()[0].state, "unknown" if state == "future-state" else state)
+			self.assertEqual(
+				self.model.entries()[0].state, "unknown" if state == "future-state" else state
+			)
 
 	def test_nested_blocked_status_wins(self):
 		info = agent(state="idle")
-		info["info"]["status"]["records"].append({"effective_app": "opencode", "state": "blocked", "id": "worker"})
+		info["info"]["status"]["records"].append(
+			{"effective_app": "opencode", "state": "blocked", "id": "worker"}
+		)
 		self.model.apply(info)
 		self.assertEqual(self.model.entries()[0].state, "blocked")
 
@@ -68,7 +107,10 @@ class ModelTests(unittest.TestCase):
 	def test_wrapped_agent_process(self):
 		info = agent()
 		info["info"]["status"]["records"] = []
-		info["info"]["process"] = {"foreground": {"name": "node", "script": "/usr/local/bin/opencode"}, "last_exit": None}
+		info["info"]["process"] = {
+			"foreground": {"name": "node", "script": "/usr/local/bin/opencode"},
+			"last_exit": None,
+		}
 		self.model.apply(info)
 		self.assertEqual(self.model.entries()[0].process, "opencode")
 
@@ -79,14 +121,20 @@ class ModelTests(unittest.TestCase):
 	def test_pi_package_wrapper_is_recognized(self):
 		info = agent()
 		info["info"]["status"]["records"] = []
-		info["info"]["process"]["foreground"] = {"name": "node", "script": "/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"}
+		info["info"]["process"]["foreground"] = {
+			"name": "node",
+			"script": "/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js",
+		}
 		self.model.apply(info)
 		self.assertEqual(self.model.entries()[0].process, "pi")
 
 	def test_project_folder_name_does_not_imply_agent(self):
 		info = agent()
 		info["info"]["status"]["records"] = []
-		info["info"]["process"]["foreground"] = {"name": "node", "script": "/projects/opencode/server.js"}
+		info["info"]["process"]["foreground"] = {
+			"name": "node",
+			"script": "/projects/opencode/server.js",
+		}
 		self.model.apply(info)
 		self.assertEqual(self.model.entries(), [])
 
@@ -273,7 +321,13 @@ class CompletionTests(unittest.TestCase):
 	def test_focused_pane_in_background_tab_does_not_acknowledge(self):
 		view = session(block="agent-2", revision=2)
 		view["view"]["windows"][0]["layers"][0]["blocks"] = [{"block_id": "agent-2"}]
-		view["view"]["windows"].append({"window_id": "tab-2", "focused_block_id": "agent-1", "layers": [{"blocks": [{"block_id": "agent-1"}]}]})
+		view["view"]["windows"].append(
+			{
+				"window_id": "tab-2",
+				"focused_block_id": "agent-1",
+				"layers": [{"blocks": [{"block_id": "agent-1"}]}],
+			}
+		)
 		self.model.apply(view)
 		self.assertEqual(self.status("done"), "done")
 		view["view"] = {**view["view"], "revision": 3, "active_window_id": "tab-2"}
@@ -284,9 +338,11 @@ class CompletionTests(unittest.TestCase):
 		self.status("done")
 		app = object.__new__(App)
 		app.remote, app.model, app.client = False, self.model, "app"
+
 		class RexFocus:
 			def focus(self, *_):
 				pass
+
 		app.rex = RexFocus()
 		app.focus(self.model.entries()[0])
 		self.assertEqual(self.model.entries()[0].state, "idle")
@@ -330,7 +386,10 @@ class CompletionTests(unittest.TestCase):
 				self.assertEqual(restarted.sequence, tracking["sequence"])
 
 	def test_history_is_private_atomic_and_skips_unchanged_writes(self):
-		with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"XDG_STATE_HOME": root}):
+		with (
+			tempfile.TemporaryDirectory() as root,
+			patch.dict(os.environ, {"XDG_STATE_HOME": root}),
+		):
 			self.status("done")
 			history = History("test-client")
 			history.save(self.model)
@@ -390,13 +449,22 @@ class RenderTests(unittest.TestCase):
 	def test_help_uses_actual_remapped_keys(self):
 		app = object.__new__(App)
 		app.remote, app.client = True, "app"
+
 		class RexKeymap:
 			def run(self, *_):
-				return {"bindings": [{"keys": ["cmd+shift+b"], "action": "agents_toggle"}, {"keys": ["ctrl+h"], "action": "pane.focus"}]}
+				return {
+					"bindings": [
+						{"keys": ["cmd+shift+b"], "action": "agents_toggle"},
+						{"keys": ["ctrl+h"], "action": "pane.focus"},
+					]
+				}
+
 		app.rex = RexKeymap()
 		app.refresh_help_bindings()
 		self.assertEqual(app.help_bindings, ["cmd+shift+b: toggle sidebar"])
-		frame, _ = render(Model(), 50, 12, 0, palette(), help_open=True, help_bindings=app.help_bindings)
+		frame, _ = render(
+			Model(), 50, 12, 0, palette(), help_open=True, help_bindings=app.help_bindings
+		)
 		self.assertIn("cmd+shift+b: toggle sidebar", frame)
 		self.assertNotIn("⌘B", frame)
 		self.assertNotIn("⌥J", frame)
@@ -404,7 +472,10 @@ class RenderTests(unittest.TestCase):
 
 class InputTests(unittest.TestCase):
 	def test_keyboard_conventions(self):
-		self.assertEqual(Input().feed(b"j\x0ek\x10\x03q?"), [("next",), ("next",), ("previous",), ("previous",), ("quit",), ("ignore",), ("help",)])
+		self.assertEqual(
+			Input().feed(b"j\x0ek\x10\x03q?"),
+			[("next",), ("next",), ("previous",), ("previous",), ("quit",), ("ignore",), ("help",)],
+		)
 
 	def test_fragmented_mouse_release(self):
 		parser = Input()
@@ -412,7 +483,10 @@ class InputTests(unittest.TestCase):
 		self.assertEqual(parser.feed(b"5m"), [("mouse", 0, 4, 5, "m")])
 
 	def test_alt_navigation_and_arrows(self):
-		self.assertEqual(Input().feed(b"\x1bj\x1bk\x1b[A\x1b[B"), [("next",), ("previous",), ("previous",), ("next",)])
+		self.assertEqual(
+			Input().feed(b"\x1bj\x1bk\x1b[A\x1b[B"),
+			[("next",), ("previous",), ("previous",), ("next",)],
+		)
 
 	def test_escape_closes_one_layer(self):
 		parser = Input()
@@ -458,7 +532,9 @@ class VisibilityTests(unittest.TestCase):
 			app = object.__new__(App)
 			app.remote = False
 			app.session = "a"
-			app.visibilities = {sid: Visibility(sid, Path(root) / f"{sid}.json") for sid in ["a", "b"]}
+			app.visibilities = {
+				sid: Visibility(sid, Path(root) / f"{sid}.json") for sid in ["a", "b"]
+			}
 			app.command({"command": "toggle", "session": "a"})
 			self.assertFalse(app.visibilities["a"].visible)
 			self.assertTrue(app.visibilities["b"].visible)
@@ -470,9 +546,14 @@ class VisibilityTests(unittest.TestCase):
 			self.assertEqual(list(app.visibilities), ["b"])
 
 	def test_legacy_registry_migrates_without_losing_layout(self):
-		with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"XDG_STATE_HOME": root}):
+		with (
+			tempfile.TemporaryDirectory() as root,
+			patch.dict(os.environ, {"XDG_STATE_HOME": root}),
+		):
 			path = registry_path("test-client")
-			path.write_text('{"session_id":"a","layout_pid":123,"service_pid":456,"sidebar":"pane"}')
+			path.write_text(
+				'{"session_id":"a","layout_pid":123,"service_pid":456,"sidebar":"pane"}'
+			)
 			registry = load_registry("test-client")
 			self.assertEqual(registry["service_pid"], 456)
 			self.assertEqual(registry["sessions"]["a"], {"layout_pid": 123, "sidebar": "pane"})
@@ -480,15 +561,38 @@ class VisibilityTests(unittest.TestCase):
 
 class LauncherToggleTests(unittest.TestCase):
 	def test_toggle_starts_shows_or_toggles_as_needed(self):
-		cases = [(None, False, True), ({"session_visibility": {}}, False, True), ({"session_visibility": {"s": False}}, False, True), ({"session_visibility": {"s": False}}, True, False)]
+		cases = [
+			(None, False, True),
+			({"session_visibility": {}}, False, True),
+			({"session_visibility": {"s": False}}, False, True),
+			({"session_visibility": {"s": False}}, True, False),
+		]
 		for active, alive, should_start in cases:
-			with self.subTest(active=active, alive=alive), tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"XDG_STATE_HOME": root}), patch("agentodon.launcher.inspect", return_value=active), patch("agentodon.launcher.load_registry", return_value={"sessions": {"s": {"layout_pid": 123}}}), patch("agentodon.launcher.controller_alive", return_value=alive), patch("agentodon.launcher.attach") as attach, patch("agentodon.launcher.request", return_value={"visible": True}) as send:
+			with (
+				self.subTest(active=active, alive=alive),
+				tempfile.TemporaryDirectory() as root,
+				patch.dict(os.environ, {"XDG_STATE_HOME": root}),
+				patch("agentodon.launcher.inspect", return_value=active),
+				patch(
+					"agentodon.launcher.load_registry",
+					return_value={"sessions": {"s": {"layout_pid": 123}}},
+				),
+				patch("agentodon.launcher.controller_alive", return_value=alive),
+				patch("agentodon.launcher.attach") as attach,
+				patch("agentodon.launcher.request", return_value={"visible": True}) as send,
+			):
 				launcher.toggle(object(), "test", "s")
 				self.assertEqual(attach.called, should_start)
-				send.assert_called_once_with("test", {"command": "show" if should_start else "toggle", "session": "s"})
+				send.assert_called_once_with(
+					"test", {"command": "show" if should_start else "toggle", "session": "s"}
+				)
 
 	def test_key_toggle_queues_worker_with_resolved_app_and_session(self):
-		with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"XDG_STATE_HOME": root}), patch("agentodon.launcher.subprocess.Popen") as spawn:
+		with (
+			tempfile.TemporaryDirectory() as root,
+			patch.dict(os.environ, {"XDG_STATE_HOME": root}),
+			patch("agentodon.launcher.subprocess.Popen") as spawn,
+		):
 			spawn.return_value.pid = 123
 			self.assertEqual(launcher.queue_toggle("app", "session"), {"queued": True, "pid": 123})
 			args = spawn.call_args.args[0]
@@ -539,7 +643,10 @@ class SharedViewTests(unittest.TestCase):
 class ClientTests(unittest.TestCase):
 	def test_cli_action_context_resolves_only_unique_app(self):
 		rex = object.__new__(Rex)
-		clients = [{"client_id": "app", "info": {"kind": "app", "label": "Mac"}}, {"client_id": "cli", "info": {"kind": "cli"}}]
+		clients = [
+			{"client_id": "app", "info": {"kind": "app", "label": "Mac"}},
+			{"client_id": "cli", "info": {"kind": "cli"}},
+		]
 		rex.run = lambda *_: {"clients": clients}
 		self.assertEqual(rex.client("cli"), "app")
 		self.assertEqual(rex.client("Mac"), "app")
@@ -553,7 +660,7 @@ class ClientTests(unittest.TestCase):
 class TerminalTests(unittest.TestCase):
 	def test_real_pty_controls_socket_and_terminal_restore(self):
 		client = "test-" + uuid.uuid4().hex
-		program = '''
+		program = """
 import sys, threading, termios
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -567,34 +674,41 @@ ui.Stream = Feed
 app = ui.App(object(), "session-test", sys.argv[2])
 Path(sys.argv[3]).write_text(repr(termios.tcgetattr(0)))
 app.run()
-'''
+"""
 		master, slave = os.openpty()
 		baseline_fd, baseline_name = tempfile.mkstemp(prefix="rex-agents-terminal-")
 		os.close(baseline_fd)
 		baseline = Path(baseline_name)
-		process = subprocess.Popen([sys.executable, "-c", program, str(ROOT / "src"), client, str(baseline)], stdin=slave, stdout=slave, stderr=subprocess.PIPE)
+		process = subprocess.Popen(
+			[sys.executable, "-c", program, str(ROOT / "src"), client, str(baseline)],
+			stdin=slave,
+			stdout=slave,
+			stderr=subprocess.PIPE,
+		)
 		captured = bytearray()
 		try:
 			deadline = time.monotonic() + 5
 			while time.monotonic() < deadline:
-				if select.select([master], [], [], .05)[0]:
+				if select.select([master], [], [], 0.05)[0]:
 					captured.extend(os.read(master, 65536))
-				if b"No agents" in captured and captured.rfind(b"\x1b[?2026l") > captured.find(b"No agents"):
+				if b"No agents" in captured and captured.rfind(b"\x1b[?2026l") > captured.find(
+					b"No agents"
+				):
 					break
 			self.assertIn(b"No agents", captured)
 			self.assertEqual(socket_path(client).stat().st_mode & 0o777, 0o600)
 			self.assertTrue(request(client, {"command": "inspect"})["connected"])
 			# q does not quit; empty-list navigation is safe; Esc only closes help.
 			os.write(master, b"q\x0e\x10?\x1b")
-			time.sleep(.15)
+			time.sleep(0.15)
 			self.assertIsNone(process.poll())
 			os.write(master, b"\x03")
 			deadline = time.monotonic() + 5
 			while process.poll() is None and time.monotonic() < deadline:
-				if select.select([master], [], [], .05)[0]:
+				if select.select([master], [], [], 0.05)[0]:
 					captured.extend(os.read(master, 65536))
 			process.wait(timeout=1)
-			while select.select([master], [], [], .05)[0]:
+			while select.select([master], [], [], 0.05)[0]:
 				captured.extend(os.read(master, 65536))
 			self.assertEqual(process.returncode, 0, process.stderr.read().decode())
 			# Restoring canonical mode can set the kernel's pending-input flag.

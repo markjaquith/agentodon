@@ -13,4 +13,4 @@ while True:
 		print(f"\x1b]2;Rex protocol fixture - {state}\x07", end="", flush=True)
 		print(f"\x1b]7501;state={state}:app=opencode\x07", end="", flush=True)
 		last = state
-	time.sleep(.05)
+	time.sleep(0.05)

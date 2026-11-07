@@ -7,14 +7,26 @@ import unicodedata
 
 
 AGENTS = {"opencode", "pi", "claude", "codex", "gemini", "aider", "amp", "goose"}
-PACKAGES = {"opencode-ai": "opencode", "pi-coding-agent": "pi", "claude-code": "claude", "gemini-cli": "gemini"}
+PACKAGES = {
+	"opencode-ai": "opencode",
+	"pi-coding-agent": "pi",
+	"claude-code": "claude",
+	"gemini-cli": "gemini",
+}
 INTERNAL_LABELS = {"Sidebar", "Sidebar slot", "Agents sidebar", "Agents", "Agentodon picker"}
 PRIORITY = {"unknown": 0, "idle": 1, "done": 2, "working": 3, "error": 4, "blocked": 5}
 PALETTE = {
-	"background": "#24273a", "selected": "#1e2030", "text": "#cad3f5",
-	"subtext": "#a5adcb", "muted": "#6e738d", "idle": "#a6da95",
-	"blocked": "#ed8796", "working": "#eed49f", "done": "#a6da95",
-	"error": "#ed8796", "unknown": "#8087a2",
+	"background": "#24273a",
+	"selected": "#1e2030",
+	"text": "#cad3f5",
+	"subtext": "#a5adcb",
+	"muted": "#6e738d",
+	"idle": "#a6da95",
+	"blocked": "#ed8796",
+	"working": "#eed49f",
+	"done": "#a6da95",
+	"error": "#ed8796",
+	"unknown": "#8087a2",
 }
 
 
@@ -41,7 +53,11 @@ def identity(process, records):
 		name = agent_name(record.get("effective_app") or record.get("app"))
 		if name:
 			return name
-	for item in [process.get("foreground"), *(process.get("ancestors") or []), process.get("child")]:
+	for item in [
+		process.get("foreground"),
+		*(process.get("ancestors") or []),
+		process.get("child"),
+	]:
 		for key in ("script", "invoked_path", "argv0", "name", "path"):
 			name = agent_name((item or {}).get(key))
 			if name:
@@ -79,7 +95,12 @@ class Model:
 		label = window.get("label") or ""
 		if label and label != "Window " + window["window_id"][-8:]:
 			return clean(label)
-		blocks = [b for layer in window.get("layers") or [] for b in layer.get("blocks") or [] if b.get("label") not in INTERNAL_LABELS]
+		blocks = [
+			b
+			for layer in window.get("layers") or []
+			for b in layer.get("blocks") or []
+			if b.get("label") not in INTERNAL_LABELS
+		]
 		focused = window.get("focused_block_id")
 		candidates = [b["block_id"] for b in blocks if b["block_id"] == focused]
 		candidates += [agent_block] + [b["block_id"] for b in blocks]
@@ -91,7 +112,10 @@ class Model:
 
 	def reported_entries(self):
 		result = []
-		for sid, view in sorted(self.sessions.items(), key=lambda item: (clean(item[1].get("label") or item[0]).casefold(), item[0])):
+		for sid, view in sorted(
+			self.sessions.items(),
+			key=lambda item: (clean(item[1].get("label") or item[0]).casefold(), item[0]),
+		):
 			for window in view.get("windows") or []:
 				for layer in window.get("layers") or []:
 					for block in layer.get("blocks") or []:
@@ -104,11 +128,30 @@ class Model:
 						name = identity(process, records)
 						if not name:
 							continue
-						relevant = [r for r in records if not (r.get("effective_app") or r.get("app")) or agent_name(r.get("effective_app") or r.get("app")) == name]
-						state = max((r.get("state", "unknown") for r in relevant), key=lambda s: PRIORITY.get(s, 0), default="unknown")
+						relevant = [
+							r
+							for r in records
+							if not (r.get("effective_app") or r.get("app"))
+							or agent_name(r.get("effective_app") or r.get("app")) == name
+						]
+						state = max(
+							(r.get("state", "unknown") for r in relevant),
+							key=lambda s: PRIORITY.get(s, 0),
+							default="unknown",
+						)
 						if state not in PRIORITY:
 							state = "unknown"
-						result.append(Agent(sid, window["window_id"], bid, clean(view.get("label") or sid), self.tab_name(sid, window, bid), name, state))
+						result.append(
+							Agent(
+								sid,
+								window["window_id"],
+								bid,
+								clean(view.get("label") or sid),
+								self.tab_name(sid, window, bid),
+								name,
+								state,
+							)
+						)
 		return result
 
 	def entries(self):
@@ -128,7 +171,9 @@ class Model:
 			if previous_name != agent.process:
 				self.unviewed.discard(key)
 				previous_state = None
-			if (agent.state == "done" and previous_state != "done") or (agent.state == "idle" and previous_state == "working"):
+			if (agent.state == "done" and previous_state != "done") or (
+				agent.state == "idle" and previous_state == "working"
+			):
 				self.unviewed.add(key)
 			elif agent.state in {"working", "blocked", "error"}:
 				self.unviewed.discard(key)
@@ -164,11 +209,25 @@ class Model:
 			self.state_changes = {k: v for k, v in self.state_changes.items() if k in current}
 
 	def focused(self, view):
-		return next((w.get("focused_block_id") for w in view.get("windows") or [] if w["window_id"] == view.get("active_window_id")), None)
+		return next(
+			(
+				w.get("focused_block_id")
+				for w in view.get("windows") or []
+				if w["window_id"] == view.get("active_window_id")
+			),
+			None,
+		)
 
 	def update_selection(self):
 		focused = self.focused(self.sessions.get(self.focus_session, {}))
-		self.selected = next((a.block_id for a in self.entries() if a.session_id == self.focus_session and a.block_id == focused), None)
+		self.selected = next(
+			(
+				a.block_id
+				for a in self.entries()
+				if a.session_id == self.focus_session and a.block_id == focused
+			),
+			None,
+		)
 
 	def apply(self, event):
 		kind = event.get("type")
@@ -196,7 +255,12 @@ class Model:
 			if view.get("revision", 0) < previous.get("revision", -1):
 				return
 			self.sessions[sid] = view
-			present = {b["block_id"] for w in view.get("windows") or [] for l in w.get("layers") or [] for b in l.get("blocks") or []}
+			present = {
+				b["block_id"]
+				for w in view.get("windows") or []
+				for layer in w.get("layers") or []
+				for b in layer.get("blocks") or []
+			}
 			self.blocks = {k: v for k, v in self.blocks.items() if k[0] != sid or k[1] in present}
 			focused = self.focused(view)
 			if self.focus_session is None or (previous and focused != self.focused(previous)):
@@ -225,19 +289,59 @@ class Model:
 		return entries[(index + delta) % len(entries)]
 
 	def snapshot(self):
-		return {"connected": self.connected, "selected": self.selected, "agents": [asdict(a) for a in self.entries()], "state_changes": {bid: seq for (sid, bid), seq in self.state_changes.items()}}
+		return {
+			"connected": self.connected,
+			"selected": self.selected,
+			"agents": [asdict(a) for a in self.entries()],
+			"state_changes": {bid: seq for (sid, bid), seq in self.state_changes.items()},
+		}
 
 	def tracking(self):
-		return {"version": 1, "sequence": self.sequence, "focus_session": self.focus_session, "agents": [{"session_id": sid, "block_id": bid, "process": process, "reported": state, "state": self.previous_states.get((sid, bid), state), "unviewed": (sid, bid) in self.unviewed, "sequence": self.state_changes.get((sid, bid), 0)} for (sid, bid), (process, state) in sorted(self.reported.items())]}
+		return {
+			"version": 1,
+			"sequence": self.sequence,
+			"focus_session": self.focus_session,
+			"agents": [
+				{
+					"session_id": sid,
+					"block_id": bid,
+					"process": process,
+					"reported": state,
+					"state": self.previous_states.get((sid, bid), state),
+					"unviewed": (sid, bid) in self.unviewed,
+					"sequence": self.state_changes.get((sid, bid), 0),
+				}
+				for (sid, bid), (process, state) in sorted(self.reported.items())
+			],
+		}
 
 	def restore_tracking(self, tracking):
-		if not isinstance(tracking, dict) or tracking.get("version") != 1 or type(tracking.get("sequence")) is not int or tracking["sequence"] < 0 or not isinstance(tracking.get("agents"), list):
+		if (
+			not isinstance(tracking, dict)
+			or tracking.get("version") != 1
+			or type(tracking.get("sequence")) is not int
+			or tracking["sequence"] < 0
+			or not isinstance(tracking.get("agents"), list)
+		):
 			raise ValueError("Invalid completion history")
-		if tracking.get("focus_session") is not None and not isinstance(tracking["focus_session"], str):
+		if tracking.get("focus_session") is not None and not isinstance(
+			tracking["focus_session"], str
+		):
 			raise ValueError("Invalid completion history focus")
 		reported, unviewed, states, changes = {}, set(), {}, {}
 		for agent in tracking.get("agents", []):
-			if not isinstance(agent, dict) or not all(isinstance(agent.get(k), str) and agent[k] for k in ("session_id", "block_id", "process")) or agent.get("reported") not in PRIORITY or agent.get("state") not in PRIORITY or type(agent.get("sequence")) is not int or not 0 <= agent["sequence"] <= tracking["sequence"] or type(agent.get("unviewed")) is not bool:
+			if (
+				not isinstance(agent, dict)
+				or not all(
+					isinstance(agent.get(k), str) and agent[k]
+					for k in ("session_id", "block_id", "process")
+				)
+				or agent.get("reported") not in PRIORITY
+				or agent.get("state") not in PRIORITY
+				or type(agent.get("sequence")) is not int
+				or not 0 <= agent["sequence"] <= tracking["sequence"]
+				or type(agent.get("unviewed")) is not bool
+			):
 				raise ValueError("Invalid completion history entry")
 			key = (agent["session_id"], agent["block_id"])
 			reported[key] = (agent["process"], agent["reported"])
@@ -255,9 +359,21 @@ def palette(path=None):
 	colors = dict(PALETTE)
 	try:
 		import tomllib
+
 		with (path or Path.home() / ".config/herdr/config.toml").open("rb") as file:
 			custom = tomllib.load(file).get("theme", {}).get("custom", {})
-		mapping = {"selected": "surface_dim", "text": "text", "subtext": "subtext0", "muted": "overlay0", "idle": "green", "blocked": "red", "working": "yellow", "done": "green", "error": "red", "unknown": "overlay1"}
+		mapping = {
+			"selected": "surface_dim",
+			"text": "text",
+			"subtext": "subtext0",
+			"muted": "overlay0",
+			"idle": "green",
+			"blocked": "red",
+			"working": "yellow",
+			"done": "green",
+			"error": "red",
+			"unknown": "overlay1",
+		}
 		for key, source in mapping.items():
 			if re.fullmatch(r"#[0-9a-fA-F]{6}", str(custom.get(source, ""))):
 				colors[key] = custom[source]

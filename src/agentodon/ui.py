@@ -19,7 +19,10 @@ from .transport import Stream
 
 
 def cells(text):
-	return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+	return sum(
+		0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+		for c in text
+	)
 
 
 def clip(text, width):
@@ -35,7 +38,7 @@ def clip(text, width):
 
 
 def color(value, background=False):
-	rgb = [int(value[i:i + 2], 16) for i in (1, 3, 5)]
+	rgb = [int(value[i : i + 2], 16) for i in (1, 3, 5)]
 	return f"\x1b[{48 if background else 38};2;{rgb[0]};{rgb[1]};{rgb[2]}m"
 
 
@@ -62,19 +65,49 @@ def render(model, width, height, offset, colors, help_open=False, error="", help
 				name = clip(agent.workspace, max(0, room - tab_room))
 				remaining = max(0, width - cells(prefix + name))
 				tab = clip(" · " + agent.tab, remaining)
-				line += color(colors[agent.state]) + prefix + "\x1b[1m" + color(colors["text" if selected else "subtext"]) + name + "\x1b[22m" + color(colors["muted"]) + tab
+				line += (
+					color(colors[agent.state])
+					+ prefix
+					+ "\x1b[1m"
+					+ color(colors["text" if selected else "subtext"])
+					+ name
+					+ "\x1b[22m"
+					+ color(colors["muted"])
+					+ tab
+				)
 			elif part == 1:
 				line += color(colors["muted"]) + clip("   " + agent.process, width)
 		elif row == 0 and not entries:
-			line += color(colors["muted"]) + clip(" No agents" if model.connected else " Connecting to Rex…", width)
+			line += color(colors["muted"]) + clip(
+				" No agents" if model.connected else " Connecting to Rex…", width
+			)
 		lines.append(f"\x1b[{row + 1};1H" + line)
 	if help_open:
-		help_lines = ["Agents", "Click: focus agent", *help_bindings, "Agent actions: Rex palette", "j/k or Ctrl-N/P: navigate", "Wheel: scroll", "Esc: close help", "Ctrl-C: close sidebar"]
-		for row, text in enumerate(help_lines[:max(0, height - bool(footer))]):
-			lines[row] = f"\x1b[{row + 1};1H" + color(colors["selected"], True) + color(colors["text"]) + clip(text, width).ljust(width)
+		help_lines = [
+			"Agents",
+			"Click: focus agent",
+			*help_bindings,
+			"Agent actions: Rex palette",
+			"j/k or Ctrl-N/P: navigate",
+			"Wheel: scroll",
+			"Esc: close help",
+			"Ctrl-C: close sidebar",
+		]
+		for row, text in enumerate(help_lines[: max(0, height - bool(footer))]):
+			lines[row] = (
+				f"\x1b[{row + 1};1H"
+				+ color(colors["selected"], True)
+				+ color(colors["text"])
+				+ clip(text, width).ljust(width)
+			)
 		hits = {}
 	if height and footer:
-		lines.append(f"\x1b[{height};1H" + color(colors["background"], True) + color(colors["muted"]) + clip(footer, width).ljust(width))
+		lines.append(
+			f"\x1b[{height};1H"
+			+ color(colors["background"], True)
+			+ color(colors["muted"])
+			+ clip(footer, width).ljust(width)
+		)
 	return "\x1b[?2026h" + "".join(lines) + "\x1b[0m\x1b[?2026l", hits
 
 
@@ -91,20 +124,39 @@ class Input:
 			if match:
 				button, x, y, end = match.groups()
 				result.append(("mouse", int(button), int(x), int(y), end))
-				self.buffer = self.buffer[match.end():]
+				self.buffer = self.buffer[match.end() :]
 				continue
 			if self.buffer.startswith("\x1b[<"):
 				break
-			sequences = {"\x1b[A": "previous", "\x1b[B": "next", "\x1bj": "next", "\x1bk": "previous", "\x1b[I": "focus", "\x1b[O": "blur"}
+			sequences = {
+				"\x1b[A": "previous",
+				"\x1b[B": "next",
+				"\x1bj": "next",
+				"\x1bk": "previous",
+				"\x1b[I": "focus",
+				"\x1b[O": "blur",
+			}
 			found = next((s for s in sequences if self.buffer.startswith(s)), None)
 			if found:
 				result.append((sequences[found],))
-				self.buffer = self.buffer[len(found):]
+				self.buffer = self.buffer[len(found) :]
 				continue
 			if any(s.startswith(self.buffer) for s in sequences):
 				break
 			char, self.buffer = self.buffer[0], self.buffer[1:]
-			result.append(({"j": "next", "\x0e": "next", "k": "previous", "\x10": "previous", "\x03": "quit", "?": "help", "\x1b": "escape"}.get(char, "ignore"),))
+			result.append(
+				(
+					{
+						"j": "next",
+						"\x0e": "next",
+						"k": "previous",
+						"\x10": "previous",
+						"\x03": "quit",
+						"?": "help",
+						"\x1b": "escape",
+					}.get(char, "ignore"),
+				)
+			)
 		return result
 
 	def escape(self):
@@ -122,6 +174,7 @@ class App:
 		self.events, self.commands = queue.Queue(), queue.Queue()
 		if remote:
 			from .shared import SnapshotModel, Subscription
+
 			self.model = SnapshotModel()
 			self.stream = Subscription(client, self.events)
 			self.server = None
@@ -129,8 +182,12 @@ class App:
 			from .history import History
 			from .visibility import Visibility
 			from .launcher import load_registry
+
 			attached = load_registry(client).get("sessions", {})
-			self.visibilities = {sid: Visibility(sid) for sid in ({session, *attached} if attach_session else set(attached))}
+			self.visibilities = {
+				sid: Visibility(sid)
+				for sid in ({session, *attached} if attach_session else set(attached))
+			}
 			self.history = History(client)
 			self.history.load(self.model)
 			self.stream = Stream(rex, self.events)
@@ -145,10 +202,19 @@ class App:
 	def refresh_help_bindings(self):
 		if not self.remote:
 			return
-		labels = {"agents_toggle": "toggle sidebar", "agents_choose": "choose agent", "agents_next": "next agent", "agents_previous": "previous agent"}
+		labels = {
+			"agents_toggle": "toggle sidebar",
+			"agents_choose": "choose agent",
+			"agents_next": "next agent",
+			"agents_previous": "previous agent",
+		}
 		try:
 			keymap = self.rex.run("-C", self.client, "keymap", "--json")
-			self.help_bindings = [clean(" > ".join(b["keys"]) + ": " + labels[b["action"]]) for b in keymap.get("bindings", []) if b.get("action") in labels]
+			self.help_bindings = [
+				clean(" > ".join(b["keys"]) + ": " + labels[b["action"]])
+				for b in keymap.get("bindings", [])
+				if b.get("action") in labels
+			]
 		except (RuntimeError, OSError, ValueError):
 			self.help_bindings = []
 
@@ -168,6 +234,7 @@ class App:
 		session = command.get("session")
 		if kind == "attach":
 			from .visibility import Visibility
+
 			if not isinstance(session, str) or not session:
 				raise RuntimeError("Choose a session to attach")
 			if session not in self.visibilities:
@@ -178,7 +245,13 @@ class App:
 			return {"session_id": session, "attached": False}
 		if kind == "inspect":
 			states = {sid: state.visible for sid, state in self.visibilities.items()}
-			return {**self.model.snapshot(), "session_id": session or self.session, "pid": os.getpid(), "visible": states.get(session or self.session), "session_visibility": states}
+			return {
+				**self.model.snapshot(),
+				"session_id": session or self.session,
+				"pid": os.getpid(),
+				"visible": states.get(session or self.session),
+				"session_visibility": states,
+			}
 		if kind in {"toggle", "show", "hide"}:
 			if session is None and len(self.visibilities) == 1:
 				session = next(iter(self.visibilities))
@@ -194,7 +267,9 @@ class App:
 			agent = self.model.navigate(1 if kind == "resolve-next" else -1, command.get("block"))
 			return asdict(agent) if agent else None
 		if kind == "focus":
-			agent = next((a for a in self.model.entries() if a.block_id == command.get("block")), None)
+			agent = next(
+				(a for a in self.model.entries() if a.block_id == command.get("block")), None
+			)
 			if not agent:
 				raise RuntimeError("Agent no longer exists")
 			self.focus(agent)
@@ -215,7 +290,9 @@ class App:
 			signal.signal(sig, lambda *_: setattr(self, "stopped", True))
 		try:
 			tty.setraw(fd)
-			sys.stdout.write("\x1b]2;Agents\x07\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1006h\x1b[2J")
+			sys.stdout.write(
+				"\x1b]2;Agents\x07\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1006h\x1b[2J"
+			)
 			sys.stdout.flush()
 			self.stream.thread.start()
 			if self.server:
@@ -243,18 +320,29 @@ class App:
 				old_size = size
 				entries = self.model.entries()
 				self.offset = min(self.offset, max(0, len(entries) - max(1, size.lines // 3)))
-				selected = next((i for i, a in enumerate(entries) if a.block_id == self.model.selected), None)
+				selected = next(
+					(i for i, a in enumerate(entries) if a.block_id == self.model.selected), None
+				)
 				if selected is not None and (self.model.selected != old_selection or size_changed):
 					visible = max(1, size.lines // 3)
 					if selected < self.offset or selected >= self.offset + visible:
 						self.offset = max(0, selected - visible + 1)
 				old_selection = self.model.selected
 				if dirty:
-					frame, self.hits = render(self.model, size.columns, size.lines, self.offset, self.colors, self.help_open, self.error, self.help_bindings)
+					frame, self.hits = render(
+						self.model,
+						size.columns,
+						size.lines,
+						self.offset,
+						self.colors,
+						self.help_open,
+						self.error,
+						self.help_bindings,
+					)
 					sys.stdout.write(frame)
 					sys.stdout.flush()
 					dirty = False
-				ready, _, _ = select.select([fd], [], [], .05)
+				ready, _, _ = select.select([fd], [], [], 0.05)
 				if not ready:
 					if parser.escape():
 						self.help_open, dirty = False, True

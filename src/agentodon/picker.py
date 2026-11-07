@@ -26,15 +26,27 @@ VIEWS = ("attention", "working", "all")
 
 
 def fzf_executable():
-	candidates = [os.environ.get("AGENTODON_FZF"), shutil.which("fzf"), "/opt/homebrew/bin/fzf", "/usr/local/bin/fzf"]
+	candidates = [
+		os.environ.get("AGENTODON_FZF"),
+		shutil.which("fzf"),
+		"/opt/homebrew/bin/fzf",
+		"/usr/local/bin/fzf",
+	]
 	mise = shutil.which("mise")
 	if mise:
-		result = subprocess.run([mise, "-C", str(Path.home()), "which", "fzf"], capture_output=True, text=True, timeout=10)
+		result = subprocess.run(
+			[mise, "-C", str(Path.home()), "which", "fzf"],
+			capture_output=True,
+			text=True,
+			timeout=10,
+		)
 		if result.returncode == 0:
 			candidates.append(result.stdout.strip())
 	for candidate in candidates:
 		if candidate and os.access(candidate, os.X_OK):
-			result = subprocess.run([candidate, "--version"], capture_output=True, text=True, timeout=5)
+			result = subprocess.run(
+				[candidate, "--version"], capture_output=True, text=True, timeout=5
+			)
 			version = re.match(r"(\d+)\.(\d+)", result.stdout)
 			if result.returncode == 0 and version and tuple(map(int, version.groups())) >= (0, 74):
 				return str(Path(candidate).expanduser().resolve())
@@ -56,7 +68,14 @@ def rows(snapshot, view, colors=None):
 	for agent in agents:
 		state = agent["state"]
 		icon = "○" if state in {"idle", "unknown"} else "●"
-		label = color(colors.get(state, colors["unknown"])) + icon + "\x1b[0m  \x1b[1m" + clean(agent["workspace"]) + "\x1b[0m\x1b[2m · \x1b[0m" + clean(agent["tab"])
+		label = (
+			color(colors.get(state, colors["unknown"]))
+			+ icon
+			+ "\x1b[0m  \x1b[1m"
+			+ clean(agent["workspace"])
+			+ "\x1b[0m\x1b[2m · \x1b[0m"
+			+ clean(agent["tab"])
+		)
 		seq = snapshot.get("state_changes", {}).get(agent["block_id"], 0)
 		result.append("\t".join([clean(state), label, str(seq), clean(agent["block_id"])]))
 	return "".join(line + "\n" for line in result)
@@ -73,10 +92,16 @@ def initial_view(snapshot):
 def header(view, connected=True):
 	labels = []
 	for name in VIEWS:
-		style = "\x1b[1;38;2;30;32;48;48;2;138;173;244m" if name == view else "\x1b[38;2;128;135;162m"
+		style = (
+			"\x1b[1;38;2;30;32;48;48;2;138;173;244m" if name == view else "\x1b[38;2;128;135;162m"
+		)
 		labels.append(style + " " + name.title() + " \x1b[0m")
 	help = "Tab/Shift-Tab views · Ctrl-R refresh · Enter focus · Esc cancel"
-	return " ".join(labels) + "\n" + (help if connected else "Agentodon disconnected · waiting to reconnect")
+	return (
+		" ".join(labels)
+		+ "\n"
+		+ (help if connected else "Agentodon disconnected · waiting to reconnect")
+	)
 
 
 class Cache:
@@ -99,13 +124,21 @@ class Cache:
 
 	def initialize(self, snapshot, client):
 		with self.lock():
-			self.write("meta", json.dumps({"client": client, "active": initial_view(snapshot), "version": 0, "shown": 0}))
+			self.write(
+				"meta",
+				json.dumps(
+					{"client": client, "active": initial_view(snapshot), "version": 0, "shown": 0}
+				),
+			)
 		self.update(snapshot)
 
 	def update(self, snapshot, force=False):
 		with self.lock():
 			previous = self.read("snapshot") if (self.directory / "snapshot").exists() else {}
-			data = {key: snapshot.get(key, previous.get(key, default)) for key, default in [("agents", []), ("state_changes", {}), ("connected", False)]}
+			data = {
+				key: snapshot.get(key, previous.get(key, default))
+				for key, default in [("agents", []), ("state_changes", {}), ("connected", False)]
+			}
 			if data == previous and not force:
 				return
 			for view in VIEWS:
@@ -134,30 +167,87 @@ class Cache:
 			meta["shown"] = meta["version"]
 			self.write("meta", json.dumps(meta))
 			view = meta["active"]
-			return "transform-header(cat " + shlex.quote(str(self.directory / ("header-" + view))) + ")+reload(cat " + shlex.quote(str(self.directory / view)) + ")"
+			return (
+				"transform-header(cat "
+				+ shlex.quote(str(self.directory / ("header-" + view)))
+				+ ")+reload(cat "
+				+ shlex.quote(str(self.directory / view))
+				+ ")"
+			)
 
 
 def fzf_arguments(executable, directory, active, connected=True):
 	def command(action):
-		return shlex.join([sys.executable, str(HERE / "runtime.py"), "picker-action", "--directory", str(directory), "--picker-action", action])
+		return shlex.join(
+			[
+				sys.executable,
+				str(HERE / "runtime.py"),
+				"picker-action",
+				"--directory",
+				str(directory),
+				"--picker-action",
+				action,
+			]
+		)
+
 	colors = palette()
-	theme = ",".join(key + ":" + value for key, value in {"bg": colors["background"], "bg+": colors["selected"], "fg": colors["subtext"], "fg+": colors["text"], "hl": "#8aadf4", "hl+": "#8aadf4", "pointer": "#8aadf4", "prompt": colors["subtext"], "border": colors["muted"]}.items())
-	return [executable, "--ansi", "--delimiter=\t", "--with-nth=2", "--id-nth=4", "--track", "--highlight-line", "--layout=reverse", "--info=hidden", "--no-multi", "--border=rounded", "--border-label= Agents ", "--prompt=Search> ", "--color=" + theme, "--header=" + header(active, connected),
-		"--bind=tab:transform:" + command("next"), "--bind=btab:transform:" + command("previous"),
-		"--bind=ctrl-r:bg-transform:" + command("refresh"), "--bind=every(1):bg-transform:" + command("periodic"),
-		"--bind=ctrl-n:down,ctrl-p:up,ctrl-a:beginning-of-line,ctrl-e:end-of-line,ctrl-b:backward-char,ctrl-f:forward-char,alt-b:backward-word,alt-f:forward-word,ctrl-u:unix-line-discard,ctrl-k:kill-line,ctrl-w:backward-kill-word,ctrl-y:yank,home:beginning-of-line,end:end-of-line,delete:delete-char,ctrl-c:abort,esc:abort"]
+	theme = ",".join(
+		key + ":" + value
+		for key, value in {
+			"bg": colors["background"],
+			"bg+": colors["selected"],
+			"fg": colors["subtext"],
+			"fg+": colors["text"],
+			"hl": "#8aadf4",
+			"hl+": "#8aadf4",
+			"pointer": "#8aadf4",
+			"prompt": colors["subtext"],
+			"border": colors["muted"],
+		}.items()
+	)
+	return [
+		executable,
+		"--ansi",
+		"--delimiter=\t",
+		"--with-nth=2",
+		"--id-nth=4",
+		"--track",
+		"--highlight-line",
+		"--layout=reverse",
+		"--info=hidden",
+		"--no-multi",
+		"--border=rounded",
+		"--border-label= Agents ",
+		"--prompt=Search> ",
+		"--color=" + theme,
+		"--header=" + header(active, connected),
+		"--bind=tab:transform:" + command("next"),
+		"--bind=btab:transform:" + command("previous"),
+		"--bind=ctrl-r:bg-transform:" + command("refresh"),
+		"--bind=every(1):bg-transform:" + command("periodic"),
+		"--bind=ctrl-n:down,ctrl-p:up,ctrl-a:beginning-of-line,ctrl-e:end-of-line,ctrl-b:backward-char,ctrl-f:forward-char,alt-b:backward-word,alt-f:forward-word,ctrl-u:unix-line-discard,ctrl-k:kill-line,ctrl-w:backward-kill-word,ctrl-y:yank,home:beginning-of-line,end:end-of-line,delete:delete-char,ctrl-c:abort,esc:abort",
+	]
 
 
 def popup_bounds(count, columns, rows):
-	width = min(.94, 60 / max(1, columns))
-	height = min(.92, max(10, count + 9) / max(1, rows))
+	width = min(0.94, 60 / max(1, columns))
+	height = min(0.92, max(10, count + 9) / max(1, rows))
 	return [(1 - width) / 2, (1 - height) / 2, width, height]
 
 
 def window_for(view, block):
 	if block:
-		return next((w for w in view["windows"] if any(b["block_id"] == block for l in w["layers"] for b in l["blocks"])), None)
-	return next((w for w in view["windows"] if w["window_id"] == view.get("active_window_id")), None)
+		return next(
+			(
+				w
+				for w in view["windows"]
+				if any(b["block_id"] == block for layer in w["layers"] for b in layer["blocks"])
+			),
+			None,
+		)
+	return next(
+		(w for w in view["windows"] if w["window_id"] == view.get("active_window_id")), None
+	)
 
 
 def ready_snapshot(client, events=None):
@@ -178,7 +268,9 @@ def ready_snapshot(client, events=None):
 			try:
 				snapshot = events.get(timeout=remaining)
 			except queue.Empty as error:
-				raise RuntimeError("Timed out waiting for Agentodon's initial agent snapshot") from error
+				raise RuntimeError(
+					"Timed out waiting for Agentodon's initial agent snapshot"
+				) from error
 		return snapshot
 	finally:
 		if stream:
@@ -202,35 +294,91 @@ def open_picker(rex, session, client, block=None):
 				if layer.get("kind") == "floating" and b.get("label") == LABEL:
 					registry = load_registry(client)
 					registry["service_pid"] = active["pid"]
-					registry.setdefault("pickers", {})[layer["layer_id"]] = {"session_id": session, "block_id": b["block_id"], "revision": view["revision"]}
+					registry.setdefault("pickers", {})[layer["layer_id"]] = {
+						"session_id": session,
+						"block_id": b["block_id"],
+						"revision": view["revision"],
+					}
 					save_registry(client, registry)
 					rex.api("session.raise_layer", session=session, layer_id=layer["layer_id"])
 					rex.api("session.focus_block", session=session, block_id=b["block_id"])
-					return {"layer_id": layer["layer_id"], "block_id": b["block_id"], "existing": True}
+					return {
+						"layer_id": layer["layer_id"],
+						"block_id": b["block_id"],
+						"existing": True,
+					}
 		columns, lines, cwd = 100, 30, str(Path.home())
 		tiled = window["layers"][0]
-		terminals = [b for b in tiled["blocks"] if b.get("creator_name") == "com.superlogical.terminal"]
+		terminals = [
+			b for b in tiled["blocks"] if b.get("creator_name") == "com.superlogical.terminal"
+		]
 		if terminals:
-			anchor = next((b for b in terminals if b["block_id"] == window.get("focused_block_id")), terminals[0])
+			anchor = next(
+				(b for b in terminals if b["block_id"] == window.get("focused_block_id")),
+				terminals[0],
+			)
 			size = rex.run("block", "call", "-s", session, "-b", anchor["block_id"], "size")
+
 			def rect(node):
 				if node.get("block_id") == anchor["block_id"]:
 					return node.get("rect", [0, 0, 1, 1])
 				if "split" in node:
 					return rect(node["split"]["before"]) or rect(node["split"]["after"])
 				return None
+
 			area = rect(tiled["layout"]) or [0, 0, 1, 1]
-			columns, lines = size["columns"] / max(.01, area[2]), size["rows"] / max(.01, area[3])
-			focused = next((b["block_id"] for l in window["layers"] for b in l["blocks"] if b["block_id"] == window.get("focused_block_id") and b.get("creator_name") == "com.superlogical.terminal"), anchor["block_id"])
+			columns, lines = size["columns"] / max(0.01, area[2]), size["rows"] / max(0.01, area[3])
+			focused = next(
+				(
+					b["block_id"]
+					for layer in window["layers"]
+					for b in layer["blocks"]
+					if b["block_id"] == window.get("focused_block_id")
+					and b.get("creator_name") == "com.superlogical.terminal"
+				),
+				anchor["block_id"],
+			)
 			process = rex.run("block", "call", "-s", session, "-b", focused, "process")
 			candidate = (process.get("foreground") or {}).get("cwd")
 			if candidate and Path(candidate).is_dir():
 				cwd = candidate
-		created = rex.api("session.new_layer", session=session, window_id=window["window_id"], bounds=popup_bounds(len(active.get("agents", [])), columns, lines), focus=True, layout={"block": {"flavor": "com.superlogical.terminal.shell", "label": LABEL, "options": {"shell": "none", "cwd": cwd, "exit": {"on_completion": False}, "command": [sys.executable, str(HERE / "runtime.py"), "picker-ui", "--session", session, "--client", client, "--fzf", fzf]}}})
+		created = rex.api(
+			"session.new_layer",
+			session=session,
+			window_id=window["window_id"],
+			bounds=popup_bounds(len(active.get("agents", [])), columns, lines),
+			focus=True,
+			layout={
+				"block": {
+					"flavor": "com.superlogical.terminal.shell",
+					"label": LABEL,
+					"options": {
+						"shell": "none",
+						"cwd": cwd,
+						"exit": {"on_completion": False},
+						"command": [
+							sys.executable,
+							str(HERE / "runtime.py"),
+							"picker-ui",
+							"--session",
+							session,
+							"--client",
+							client,
+							"--fzf",
+							fzf,
+						],
+					},
+				}
+			},
+		)
 		registry = load_registry(client)
 		registry["service_pid"] = active["pid"]
 		placed = rex.api("session.view", session=session)
-		registry.setdefault("pickers", {})[created["layer_id"]] = {"session_id": session, "block_id": created["block_ids"][0], "revision": placed["revision"]}
+		registry.setdefault("pickers", {})[created["layer_id"]] = {
+			"session_id": session,
+			"block_id": created["block_ids"][0],
+			"revision": placed["revision"],
+		}
 		save_registry(client, registry)
 		return {"layer_id": created["layer_id"], "block_id": created["block_ids"][0]}
 
@@ -239,11 +387,25 @@ def queue_picker(client, session, block=None):
 	if not session:
 		raise RuntimeError("Choose a Rex session for the picker")
 	fzf_executable()
-	argv = [sys.executable, str(HERE / "runtime.py"), "picker", "--session", session, "--client", client]
+	argv = [
+		sys.executable,
+		str(HERE / "runtime.py"),
+		"picker",
+		"--session",
+		session,
+		"--client",
+		client,
+	]
 	if block:
 		argv += ["--block", block]
 	with (state_root() / "picker.log").open("a") as output:
-		worker = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+		worker = subprocess.Popen(
+			argv,
+			stdin=subprocess.DEVNULL,
+			stdout=output,
+			stderr=subprocess.STDOUT,
+			start_new_session=True,
+		)
 	return {"queued": True, "pid": worker.pid}
 
 
@@ -257,7 +419,15 @@ def finish_picker(rex, session, client, layer, selected=None):
 			view = rex.api("session.view", session=session)
 		except RuntimeError:
 			view = {"windows": []}
-		exists = any(l["layer_id"] == layer and any(b["block_id"] == entry["block_id"] and b.get("label") == LABEL for b in l["blocks"]) for w in view["windows"] for l in w["layers"])
+		exists = any(
+			candidate_layer["layer_id"] == layer
+			and any(
+				b["block_id"] == entry["block_id"] and b.get("label") == LABEL
+				for b in candidate_layer["blocks"]
+			)
+			for w in view["windows"]
+			for candidate_layer in w["layers"]
+		)
 		if exists:
 			rex.api("session.close_layer", session=session, layer_id=layer)
 		registry["pickers"].pop(layer)
@@ -271,30 +441,58 @@ def run_picker(rex, session, client, fzf=None):
 		raise RuntimeError("The picker needs a terminal; use agentodon picker")
 	block = os.environ.get("REX_BLOCK")
 	view = rex.api("session.view", session=session)
-	layer = next((l["layer_id"] for w in view["windows"] for l in w["layers"] if l.get("kind") == "floating" and any(b["block_id"] == block and b.get("label") == LABEL for b in l["blocks"])), None)
+	layer = next(
+		(
+			candidate_layer["layer_id"]
+			for w in view["windows"]
+			for candidate_layer in w["layers"]
+			if candidate_layer.get("kind") == "floating"
+			and any(
+				b["block_id"] == block and b.get("label") == LABEL
+				for b in candidate_layer["blocks"]
+			)
+		),
+		None,
+	)
 	if not layer:
 		raise RuntimeError("The picker terminal is no longer in its floating layer")
 	selected, process = None, None
 	events = queue.Queue()
 	stream = Subscription(client, events)
 	signals = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+
 	def cancel(*_):
 		raise KeyboardInterrupt
+
 	for sig in signals:
 		signal.signal(sig, cancel)
 	try:
 		stream.thread.start()
-		with tempfile.TemporaryDirectory(prefix="agentodon-picker-", dir=os.environ.get("TMPDIR")) as tmp:
+		with tempfile.TemporaryDirectory(
+			prefix="agentodon-picker-", dir=os.environ.get("TMPDIR")
+		) as tmp:
 			cache = Cache(tmp)
 			snapshot = ready_snapshot(client, events)
 			cache.initialize(snapshot, client)
 			active = initial_view(snapshot)
-			env = {k: v for k, v in os.environ.items() if k not in {"FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE", "FZF_DEFAULT_COMMAND"}}
+			env = {
+				k: v
+				for k, v in os.environ.items()
+				if k not in {"FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE", "FZF_DEFAULT_COMMAND"}
+			}
 			with (Path(tmp) / active).open() as source, tempfile.TemporaryFile(mode="w+") as output:
-				process = subprocess.Popen(fzf_arguments(fzf or fzf_executable(), tmp, active, snapshot.get("connected", False)), stdin=source, stdout=output, env=env, text=True)
+				process = subprocess.Popen(
+					fzf_arguments(
+						fzf or fzf_executable(), tmp, active, snapshot.get("connected", False)
+					),
+					stdin=source,
+					stdout=output,
+					env=env,
+					text=True,
+				)
 				while process.poll() is None:
 					try:
-						snapshot = events.get(timeout=.1)
+						snapshot = events.get(timeout=0.1)
 						while not events.empty():
 							snapshot = events.get_nowait()
 						cache.update(snapshot)
@@ -321,8 +519,24 @@ def run_picker(rex, session, client, fzf=None):
 		stream.close()
 		for sig, handler in signals.items():
 			signal.signal(sig, handler)
-		argv = [sys.executable, str(HERE / "runtime.py"), "picker-finish", "--session", session, "--client", client, "--layer", layer]
+		argv = [
+			sys.executable,
+			str(HERE / "runtime.py"),
+			"picker-finish",
+			"--session",
+			session,
+			"--client",
+			client,
+			"--layer",
+			layer,
+		]
 		if selected:
 			argv += ["--block", selected]
 		with (state_root() / "picker.log").open("a") as output:
-			subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+			subprocess.Popen(
+				argv,
+				stdin=subprocess.DEVNULL,
+				stdout=output,
+				stderr=subprocess.STDOUT,
+				start_new_session=True,
+			)

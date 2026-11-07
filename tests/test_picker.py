@@ -18,18 +18,65 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from agentodon.control import Server
-from agentodon.picker import Cache, finish_picker, fzf_arguments, fzf_executable, initial_view, popup_bounds, queue_picker, ready_snapshot, rows, window_for
+from agentodon.picker import (
+	Cache,
+	finish_picker,
+	fzf_arguments,
+	fzf_executable,
+	initial_view,
+	popup_bounds,
+	queue_picker,
+	ready_snapshot,
+	rows,
+	window_for,
+)
 from agentodon.launcher import boot_service, prune_pickers
 from agentodon.ui import App
 
 
 def snapshot():
-	return {"connected": True, "state_changes": {"old": 1, "new": 5}, "agents": [
-		{"session_id": "s", "window_id": "w", "block_id": "old", "workspace": "Project", "tab": "needle old", "process": "pi", "state": "done"},
-		{"session_id": "s", "window_id": "w", "block_id": "new", "workspace": "Project", "tab": "needle new", "process": "opencode", "state": "blocked"},
-		{"session_id": "s", "window_id": "w", "block_id": "busy", "workspace": "Other", "tab": "needle working", "process": "claude", "state": "working"},
-		{"session_id": "s", "window_id": "w", "block_id": "idle", "workspace": "Other", "tab": "Idle", "process": "pi", "state": "idle"},
-	]}
+	return {
+		"connected": True,
+		"state_changes": {"old": 1, "new": 5},
+		"agents": [
+			{
+				"session_id": "s",
+				"window_id": "w",
+				"block_id": "old",
+				"workspace": "Project",
+				"tab": "needle old",
+				"process": "pi",
+				"state": "done",
+			},
+			{
+				"session_id": "s",
+				"window_id": "w",
+				"block_id": "new",
+				"workspace": "Project",
+				"tab": "needle new",
+				"process": "opencode",
+				"state": "blocked",
+			},
+			{
+				"session_id": "s",
+				"window_id": "w",
+				"block_id": "busy",
+				"workspace": "Other",
+				"tab": "needle working",
+				"process": "claude",
+				"state": "working",
+			},
+			{
+				"session_id": "s",
+				"window_id": "w",
+				"block_id": "idle",
+				"workspace": "Other",
+				"tab": "Idle",
+				"process": "pi",
+				"state": "idle",
+			},
+		],
+	}
 
 
 class PickerTests(unittest.TestCase):
@@ -95,15 +142,24 @@ class PickerTests(unittest.TestCase):
 			self.assertGreater(h, 0)
 			self.assertLessEqual(x + w, 1)
 			self.assertLessEqual(y + h, 1)
-		self.assertEqual(popup_bounds(0, 100, 40)[2], .6)
+		self.assertEqual(popup_bounds(0, 100, 40)[2], 0.6)
 
 	def test_pane_context_wins_over_active_tab(self):
-		view = {"active_window_id": "a", "windows": [{"window_id": "a", "layers": [{"blocks": [{"block_id": "one"}]}]}, {"window_id": "b", "layers": [{"blocks": [{"block_id": "two"}]}]}]}
+		view = {
+			"active_window_id": "a",
+			"windows": [
+				{"window_id": "a", "layers": [{"blocks": [{"block_id": "one"}]}]},
+				{"window_id": "b", "layers": [{"blocks": [{"block_id": "two"}]}]},
+			],
+		}
 		self.assertEqual(window_for(view, "two")["window_id"], "b")
 		self.assertIsNone(window_for(view, "gone"))
 
 	def test_missing_fzf_has_an_install_hint(self):
-		with patch("agentodon.picker.shutil.which", return_value=None), patch("agentodon.picker.os.access", return_value=False):
+		with (
+			patch("agentodon.picker.shutil.which", return_value=None),
+			patch("agentodon.picker.os.access", return_value=False),
+		):
 			with self.assertRaisesRegex(RuntimeError, "Install fzf"):
 				fzf_executable()
 
@@ -117,19 +173,46 @@ class PickerTests(unittest.TestCase):
 
 	def test_finish_closes_popup_before_focusing_selected_agent(self):
 		calls = []
+
 		class FakeRex:
 			def api(self, method, **kwargs):
 				calls.append(method)
 				if method == "session.view":
-					return {"windows": [{"layers": [{"layer_id": "layer", "blocks": [{"block_id": "picker", "label": "Agentodon picker"}]}]}]}
-		registry = {"sessions": {}, "pickers": {"layer": {"session_id": "session", "block_id": "picker"}}}
-		with patch("agentodon.picker.lifecycle_lock", return_value=nullcontext()), patch("agentodon.picker.load_registry", return_value=registry), patch("agentodon.picker.save_registry"), patch("agentodon.picker.request", side_effect=lambda *_: calls.append("focus")):
+					return {
+						"windows": [
+							{
+								"layers": [
+									{
+										"layer_id": "layer",
+										"blocks": [
+											{"block_id": "picker", "label": "Agentodon picker"}
+										],
+									}
+								]
+							}
+						]
+					}
+
+		registry = {
+			"sessions": {},
+			"pickers": {"layer": {"session_id": "session", "block_id": "picker"}},
+		}
+		with (
+			patch("agentodon.picker.lifecycle_lock", return_value=nullcontext()),
+			patch("agentodon.picker.load_registry", return_value=registry),
+			patch("agentodon.picker.save_registry"),
+			patch("agentodon.picker.request", side_effect=lambda *_: calls.append("focus")),
+		):
 			finish_picker(FakeRex(), "session", "client", "layer", "agent")
 		self.assertEqual(calls, ["session.view", "session.close_layer", "focus"])
 		self.assertEqual(registry["pickers"], {})
 
 	def test_unknown_popup_cannot_close_or_focus_anything(self):
-		with patch("agentodon.picker.lifecycle_lock", return_value=nullcontext()), patch("agentodon.picker.load_registry", return_value={"sessions": {}}), patch("agentodon.picker.request") as focus:
+		with (
+			patch("agentodon.picker.lifecycle_lock", return_value=nullcontext()),
+			patch("agentodon.picker.load_registry", return_value={"sessions": {}}),
+			patch("agentodon.picker.request") as focus,
+		):
 			finish_picker(object(), "session", "client", "unknown", "agent")
 			focus.assert_not_called()
 
@@ -138,14 +221,28 @@ class PickerTests(unittest.TestCase):
 			def api(self, method, **kwargs):
 				assert method == "session.view"
 				return {"windows": []}
-		registry = {"sessions": {}, "pickers": {"layer": {"session_id": "session", "block_id": "picker"}}}
-		with patch("agentodon.picker.lifecycle_lock", return_value=nullcontext()), patch("agentodon.picker.load_registry", return_value=registry), patch("agentodon.picker.save_registry"), patch("agentodon.picker.request") as focus:
+
+		registry = {
+			"sessions": {},
+			"pickers": {"layer": {"session_id": "session", "block_id": "picker"}},
+		}
+		with (
+			patch("agentodon.picker.lifecycle_lock", return_value=nullcontext()),
+			patch("agentodon.picker.load_registry", return_value=registry),
+			patch("agentodon.picker.save_registry"),
+			patch("agentodon.picker.request") as focus,
+		):
 			finish_picker(FakeRex(), "session", "client", "layer", "gone")
 			focus.assert_not_called()
 		self.assertEqual(registry["pickers"], {})
 
 	def test_cold_service_boot_does_not_opt_into_sidebars(self):
-		with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}), patch("agentodon.launcher.inspect", side_effect=[None, {"pid": 123}]), patch("agentodon.launcher.subprocess.Popen") as spawn:
+		with (
+			tempfile.TemporaryDirectory() as tmp,
+			patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
+			patch("agentodon.launcher.inspect", side_effect=[None, {"pid": 123}]),
+			patch("agentodon.launcher.subprocess.Popen") as spawn,
+		):
 			active, worker = boot_service("session", "client")
 			self.assertEqual(active["pid"], 123)
 			self.assertIs(worker, spawn.return_value)
@@ -160,18 +257,36 @@ class PickerTests(unittest.TestCase):
 			fetch.assert_called_once_with("client", {"command": "inspect"})
 
 	def test_queued_popup_keeps_context_and_has_no_terminal_stdin(self):
-		with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}), patch("agentodon.picker.fzf_executable", return_value="fzf"), patch("agentodon.picker.subprocess.Popen") as spawn:
+		with (
+			tempfile.TemporaryDirectory() as tmp,
+			patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
+			patch("agentodon.picker.fzf_executable", return_value="fzf"),
+			patch("agentodon.picker.subprocess.Popen") as spawn,
+		):
 			spawn.return_value.pid = 123
-			self.assertEqual(queue_picker("client", "session", "pane"), {"queued": True, "pid": 123})
+			self.assertEqual(
+				queue_picker("client", "session", "pane"), {"queued": True, "pid": 123}
+			)
 			self.assertEqual(spawn.call_args.args[0][-2:], ["--block", "pane"])
 			self.assertEqual(spawn.call_args.kwargs["stdin"], subprocess.DEVNULL)
 
 	def test_external_close_pruning_waits_for_creation_revision(self):
-		registry = {"sessions": {}, "pickers": {"layer": {"session_id": "s", "block_id": "picker", "revision": 5}}}
-		with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}), patch("agentodon.launcher.load_registry", return_value=registry), patch("agentodon.launcher.save_registry") as save:
+		registry = {
+			"sessions": {},
+			"pickers": {"layer": {"session_id": "s", "block_id": "picker", "revision": 5}},
+		}
+		with (
+			tempfile.TemporaryDirectory() as tmp,
+			patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
+			patch("agentodon.launcher.load_registry", return_value=registry),
+			patch("agentodon.launcher.save_registry") as save,
+		):
 			self.assertFalse(prune_pickers("client", {"s": {"revision": 4, "windows": []}}))
 			self.assertIn("layer", registry["pickers"])
-			present = {"revision": 5, "windows": [{"layers": [{"blocks": [{"block_id": "picker"}]}]}]}
+			present = {
+				"revision": 5,
+				"windows": [{"layers": [{"blocks": [{"block_id": "picker"}]}]}],
+			}
 			self.assertTrue(prune_pickers("client", {"s": present}))
 			save.assert_not_called()
 			self.assertTrue(prune_pickers("client", {"s": {"revision": 6, "windows": []}}))
@@ -180,13 +295,27 @@ class PickerTests(unittest.TestCase):
 
 	def test_pruning_never_blocks_service_on_a_launcher_lock(self):
 		from agentodon.launcher import lifecycle_lock
-		with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}), lifecycle_lock("client"), patch("agentodon.launcher.load_registry") as load:
+
+		with (
+			tempfile.TemporaryDirectory() as tmp,
+			patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
+			lifecycle_lock("client"),
+			patch("agentodon.launcher.load_registry") as load,
+		):
 			self.assertFalse(prune_pickers("client", {}))
 			load.assert_not_called()
 
 
 @unittest.skipUnless(shutil.which("fzf"), "fzf required for PTY integration")
 class FzfTerminalTests(unittest.TestCase):
+	def setUp(self):
+		# Match the runtime: personal fzf options must not change picker behavior.
+		self.fzf_env = {
+			key: value
+			for key, value in os.environ.items()
+			if key not in {"FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE", "FZF_DEFAULT_COMMAND"}
+		}
+
 	def test_readline_query_keys_and_empty_list_cancellation(self):
 		cases = [
 			(b"needle junk\x17\x01X\x05\x7f\x01\x06\x02\x1b[3~\x01\x0b\x19\r", "needle", 0),
@@ -206,24 +335,46 @@ class FzfTerminalTests(unittest.TestCase):
 				active = initial_view(data)
 				master, slave = os.openpty()
 				fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 90, 0, 0))
+
 				def terminal():
 					os.setsid()
 					fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-				with (Path(tmp) / active).open() as source, tempfile.TemporaryFile(mode="w+") as output:
-					process = subprocess.Popen(fzf_arguments(fzf_executable(), tmp, active) + ["--print-query"], stdin=source, stdout=output, stderr=slave, preexec_fn=terminal)
+
+				with (
+					(Path(tmp) / active).open() as source,
+					tempfile.TemporaryFile(mode="w+") as output,
+				):
+					# Test editing independently of asynchronous fuzzy matching.
+					# Selection/acceptance is covered by the other PTY test.
+					process = subprocess.Popen(
+						fzf_arguments(fzf_executable(), tmp, active)
+						+ ["--bind=enter:print-query+abort"],
+						stdin=source,
+						stdout=output,
+						stderr=slave,
+						preexec_fn=terminal,
+						env=self.fzf_env,
+					)
 					captured, sent = bytearray(), False
 					try:
 						deadline = time.monotonic() + 5
 						while time.monotonic() < deadline and process.poll() is None:
-							if select.select([master], [], [], .05)[0]:
+							if select.select([master], [], [], 0.05)[0]:
 								captured.extend(os.read(master, 65536))
-							if not sent and b"Search>" in captured:
+							# The prompt can render before the initial input has loaded.
+							ready = b"Project" if data["agents"] else b"Search>"
+							if not sent and ready in captured:
 								os.write(master, keys)
 								sent = True
-						self.assertEqual(process.poll(), status)
+						output.seek(0)
+						result = output.read()
+						self.assertEqual(
+							process.poll(),
+							status,
+							f"fzf output: {result!r}; terminal: {captured[-2000:]!r}",
+						)
 						if query is not None:
-							output.seek(0)
-							self.assertEqual(output.read().splitlines()[0], query)
+							self.assertEqual(result.splitlines()[0], query)
 					finally:
 						if process.poll() is None:
 							process.kill()
@@ -238,41 +389,59 @@ class FzfTerminalTests(unittest.TestCase):
 		server.thread.start()
 		stop = threading.Event()
 		data = snapshot()
+
 		def respond():
 			while not stop.is_set():
 				try:
-					command, response = commands.get(timeout=.1)
+					command, response = commands.get(timeout=0.1)
 					response.put({"ok": True, "result": data})
 				except queue.Empty:
 					pass
+
 		thread = threading.Thread(target=respond, daemon=True)
 		thread.start()
+
 		def close_server():
 			stop.set()
 			thread.join(timeout=1)
 			server.close()
+
 		self.addCleanup(close_server)
 		with tempfile.TemporaryDirectory(prefix="agentodon-picker-test-") as tmp:
 			cache = Cache(tmp)
 			cache.initialize(data, client)
 			master, slave = os.openpty()
 			fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 90, 0, 0))
+
 			def terminal():
 				os.setsid()
 				fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-			with (Path(tmp) / "attention").open() as source, tempfile.TemporaryFile(mode="w+") as output:
-				process = subprocess.Popen(fzf_arguments(fzf_executable(), tmp, "attention") + ["--print-query"], stdin=source, stdout=output, stderr=slave, preexec_fn=terminal)
+
+			with (
+				(Path(tmp) / "attention").open() as source,
+				tempfile.TemporaryFile(mode="w+") as output,
+			):
+				process = subprocess.Popen(
+					fzf_arguments(fzf_executable(), tmp, "attention") + ["--print-query"],
+					stdin=source,
+					stdout=output,
+					stderr=slave,
+					preexec_fn=terminal,
+					env=self.fzf_env,
+				)
 				captured = bytearray()
+
 				def wait(predicate):
 					deadline = time.monotonic() + 8
 					while time.monotonic() < deadline:
-						if select.select([master], [], [], .05)[0]:
+						if select.select([master], [], [], 0.05)[0]:
 							captured.extend(os.read(master, 65536))
 						if predicate():
 							return
 					self.fail("fzf PTY timed out: " + captured.decode(errors="replace")[-1000:])
+
 				try:
-					wait(lambda: b"Attention" in captured)
+					wait(lambda: b"Project" in captured)
 					os.write(master, b"needle\t")
 					wait(lambda: cache.read("meta")["active"] == "working")
 					wait(lambda: b"working" in captured)
@@ -299,7 +468,7 @@ class FzfTerminalTests(unittest.TestCase):
 						process.terminate()
 						deadline = time.monotonic() + 2
 						while process.poll() is None and time.monotonic() < deadline:
-							if select.select([master], [], [], .05)[0]:
+							if select.select([master], [], [], 0.05)[0]:
 								os.read(master, 65536)
 						if process.poll() is None:
 							process.kill()

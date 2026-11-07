@@ -26,3 +26,17 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 agentodon = ["*.lua", "*.c"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Standalone test scripts add src/ before importing the package.
+"tests/*.py" = ["E402"]
+
+[tool.ruff.format]
+indent-style = "tab"

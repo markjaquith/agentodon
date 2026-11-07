@@ -20,7 +20,35 @@ from .ui import App
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--version", action="version", version=f"Agentodon {__version__}")
-	parser.add_argument("command", choices=["setup", "unsetup", "start", "stop", "shutdown", "ui", "serve", "toggle", "queue-toggle", "picker", "queue-picker", "picker-ui", "picker-action", "picker-finish", "show", "hide", "watch-visibility", "next", "previous", "resolve-next", "resolve-previous", "inspect", "snapshot", "focus"])
+	parser.add_argument(
+		"command",
+		choices=[
+			"setup",
+			"unsetup",
+			"start",
+			"stop",
+			"shutdown",
+			"ui",
+			"serve",
+			"toggle",
+			"queue-toggle",
+			"picker",
+			"queue-picker",
+			"picker-ui",
+			"picker-action",
+			"picker-finish",
+			"show",
+			"hide",
+			"watch-visibility",
+			"next",
+			"previous",
+			"resolve-next",
+			"resolve-previous",
+			"inspect",
+			"snapshot",
+			"focus",
+		],
+	)
 	parser.add_argument("--config-dir", type=Path)
 	parser.add_argument("--no-reload", action="store_true")
 	parser.add_argument("--session", default=os.environ.get("REX_SESSION"))
@@ -36,13 +64,26 @@ def main():
 	args = parser.parse_args()
 	if args.command in {"setup", "unsetup"}:
 		from .setup import configure
-		print(json.dumps(configure(args.config_dir, remove=args.command == "unsetup", reload=not args.no_reload), indent=2))
+
+		print(
+			json.dumps(
+				configure(
+					args.config_dir, remove=args.command == "unsetup", reload=not args.no_reload
+				),
+				indent=2,
+			)
+		)
 		return
 	if args.command == "picker-action":
 		from .picker import Cache
+
 		if not args.directory or not args.picker_action:
 			parser.error("picker-action requires --directory and --picker-action")
-		print(Cache(args.directory).action(args.picker_action, int(os.environ.get("FZF_IDLE_TIME_MS", "0"))))
+		print(
+			Cache(args.directory).action(
+				args.picker_action, int(os.environ.get("FZF_IDLE_TIME_MS", "0"))
+			)
+		)
 		return
 	rex = Rex()
 	if args.command == "snapshot":
@@ -65,6 +106,7 @@ def main():
 	client = rex.client(args.client)
 	if args.command == "watch-visibility":
 		from .shared import watch_visibility
+
 		watch_visibility(client, args.session)
 		return
 	if args.command in {"start", "ui", "serve"} and not args.session:
@@ -74,6 +116,7 @@ def main():
 		return
 	if args.command == "serve":
 		from .shared import serve
+
 		serve(App(rex, args.session, client, attach_session=not args.no_attach))
 		return
 	if args.command == "start":
@@ -88,6 +131,7 @@ def main():
 		result = queue_toggle(client, args.session)
 	elif args.command in {"picker", "queue-picker", "picker-ui", "picker-finish"}:
 		from .picker import finish_picker, open_picker, queue_picker, run_picker
+
 		if args.command == "picker":
 			result = open_picker(rex, args.session, client, args.block)
 		elif args.command == "queue-picker":
@@ -98,7 +142,9 @@ def main():
 		else:
 			result = finish_picker(rex, args.session, client, args.layer, args.block)
 	else:
-		result = request(client, {"command": args.command, "block": args.block, "session": args.session})
+		result = request(
+			client, {"command": args.command, "block": args.block, "session": args.session}
+		)
 	if result is not None:
 		print(json.dumps(result, indent=2))
 

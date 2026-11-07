@@ -48,7 +48,7 @@ class Subscription:
 				self.events.put({"connected": False})
 			except (OSError, ValueError):
 				self.events.put({"connected": False})
-			if self.stopped.wait(.5):
+			if self.stopped.wait(0.5):
 				return
 
 	def close(self):
@@ -73,7 +73,7 @@ def serve(app):
 		while not app.stopped:
 			dirty = False
 			try:
-				event = app.events.get(timeout=.05)
+				event = app.events.get(timeout=0.05)
 				app.model.apply(event)
 				pending_prune |= event.get("type") in {"session", "session_removed", "ready"}
 				dirty = True
@@ -92,6 +92,7 @@ def serve(app):
 				app.server.publish(app.command({"command": "inspect"}))
 			if pending_prune and app.model.connected and not app.model.hydrating:
 				from .launcher import prune_pickers
+
 				pending_prune = not prune_pickers(app.client, app.model.sessions)
 	finally:
 		app.stream.close()
@@ -110,10 +111,14 @@ def watch_visibility(client, session=None):
 	try:
 		while os.getppid() == parent:
 			try:
-				snapshot = events.get(timeout=.5)
+				snapshot = events.get(timeout=0.5)
 			except queue.Empty:
 				continue
-			visible = snapshot.get("session_visibility", {}).get(session, False) if session else snapshot.get("visible")
+			visible = (
+				snapshot.get("session_visibility", {}).get(session, False)
+				if session
+				else snapshot.get("visible")
+			)
 			if isinstance(visible, bool) and visible != previous:
 				print(json.dumps({"visible": visible}), flush=True)
 				previous = visible
