@@ -14,6 +14,9 @@ skip when their optional executable is unavailable.
 - `core.rs`, `runtime.rs`: IPC, persistence, scoping, bounded requests, setup
   rollback, cold snapshots, and the absence of recurring Rex API polling.
 - `setup.rs`, `picker.rs`, `ui.rs`: pure behavior and isolated filesystem checks.
+- `sidebars.rs`, `lua/api.lua`, and runtime/layout scenarios: replacement,
+  coexistence, exclusive groups, session isolation, persistence failure, custom
+  command execution, individual controls, and focus restoration when hiding.
 - `terminal.rs`: real PTYs for mouse/keyboard behavior, readline filtering, fzf
   view changes, Ctrl-C, SIGTERM, and terminal restoration.
 

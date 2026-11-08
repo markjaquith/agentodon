@@ -107,66 +107,42 @@ and the site build/tests. macOS remains the supported runtime host. See
 
 See [`site/README.md`](site/README.md) for the website.
 
-### Sidebar internals
+## Custom sidebars
 
-`layout.lua` registers the Agents sidebar with one `sidebar.register({...})` call.
-`sidebar.lua` owns the event-driven per-tab layout, saved divider width, visibility
-stream, and returning focus to the last work pane. Its configuration supplies the
-Rex block (title and content command), ownership labels, excluded labels, state/log
-paths, pointer command, and visibility command. The content command owns rendering
-and keyboard handling; agent tracking and shortcuts stay outside the layout module.
-
-The registration accepts `placement = "left"` (the default), `"right"`, `"top"`,
-or `"bottom"`. `size = 0.2` is the initial fraction occupied by the bar along that
-axis; a saved divider size takes precedence. Right and bottom bars convert this
-fraction to Rex's before-side split ratio automatically. These are internal Lua
-registration options; the CLI and installed Agents configuration remain unchanged.
-
-For multiple content outputs, pass `bars` in one registration. One controller
-composes them in array order, outermost to innermost, around each tab's existing
-work layout. Each bar has its own command, placement, size, and saved divider:
+Edit `~/.config/rex/agentodon-config.lua`. Include `agents()` to keep Agents;
+omit it to replace Agents with your own content. Give bars the same `exclusive`
+name if showing one should hide the other:
 
 ```lua
-sidebar.register({
-	client = rex.args.client,
-	log = rex.args.log,
-	pointer_command = { binary, "pointer-state" },
-	visibility_command = { "my-visibility-stream" },
-	bars = {
+local app = require("agentodon")
+
+app.setup({
+	sidebars = {
+		app.agents({ exclusive = "primary" }),
 		{
-			placement = "top",
-			size = 0.1,
-			state = "/existing/state/header.json",
-			block = {
-				flavor = "com.superlogical.terminal.shell",
-				label = "My header",
-				options = { shell = "none", command = { "my-header" } },
-			},
-		},
-		{
-			placement = "right",
-			state = "/existing/state/details.json",
+			id = "files",
+			title = "Files",
+			command = { "yazi" },
 			focus = "retain",
-			block = {
-				flavor = "com.superlogical.terminal.shell",
-				label = "My details",
-				options = { shell = "none", command = { "my-details" } },
-			},
+			exclusive = "primary",
+			keys = { toggle = "cmd+e" },
 		},
 	},
 })
 ```
 
-Load `sidebar.lua` with `loadfile` from a Rex Lua controller, as `layout.lua` does.
-Register the whole group once per session, rather than starting competing layout
-controllers. Ownership labels and state paths must be distinct for every bar;
-labels default to the block title and must not identify ordinary work panes.
-Create state/log directories before starting the controller. The visibility
-command emits newline-delimited JSON (`{"visible": true}` or `false`) and controls
-the whole group. Hiding removes only the group's tiled bars, not floating pickers
-or work panes. `focus = "return"` (the default) bounces focus back to the last work
-pane; `"retain"` allows an interactive content command to keep keyboard focus.
-Keyboard input and terminal cleanup remain the content command's responsibility.
+Omit `exclusive` to allow both bars at once. The first configured sidebar is the
+default target for Cmd-B and commands without `--sidebar`.
+
+```sh
+agentodon show --sidebar files
+agentodon hide --sidebar files
+agentodon toggle --sidebar files
+```
+
+Visibility and size are remembered per sidebar, per Rex session. Read the
+[sidebar API guide](docs/sidebars.md) for replacement/coexistence recipes, Lua
+handles, all four placements, lifecycle behavior, and how to apply configuration.
 
 ### Migrating a running Python installation
 
