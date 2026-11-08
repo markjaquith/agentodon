@@ -2,8 +2,9 @@
 use crate::{
     control::{Server, Subscription},
     model::{Model, array, text},
+    sidebars::{self, Operation, Sidebars},
     signals::Signals,
-    state::{self, History, Lock, Visibility},
+    state::{self, History, Lock},
     transport::{Rex, Stream},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -13,7 +14,7 @@ use std::{collections::BTreeMap, io::Write, sync::atomic::Ordering, time::Durati
 
 pub struct Service {
     pub model: Model,
-    pub visibilities: BTreeMap<String, Visibility>,
+    pub visibilities: BTreeMap<String, Sidebars>,
     pub stopped: bool,
     pub session: String,
     pub client: String,
@@ -30,7 +31,7 @@ impl Service {
             .map(|(sid, _)| sid.as_str())
             .chain(attach.then_some(session))
         {
-            visibilities.insert(sid.into(), Visibility::new(sid)?);
+            visibilities.insert(sid.into(), Sidebars::load(sid)?);
         }
         Ok(Self {
             model: Model::new(Some(session)),
@@ -47,8 +48,15 @@ impl Service {
         match kind {
             "attach" => {
                 let sid = require_session(session)?;
+                let catalog = command
+                    .get("catalog")
+                    .map(sidebars::parse_catalog)
+                    .transpose()?;
                 if !self.visibilities.contains_key(sid) {
-                    self.visibilities.insert(sid.into(), Visibility::new(sid)?);
+                    self.visibilities.insert(sid.into(), Sidebars::load(sid)?);
+                }
+                if let Some(catalog) = catalog {
+                    self.visibilities.get_mut(sid).unwrap().configure(catalog)?;
                 }
                 self.command(&json!({"command":"inspect","session":sid}))
             }
@@ -63,11 +71,22 @@ impl Service {
                 let sid = session.unwrap_or(&self.session);
                 result["session_id"] = json!(sid);
                 result["pid"] = json!(std::process::id());
-                result["visible"] = json!(self.visibilities.get(sid).map(|v| v.visible));
+                result["visible"] = json!(self.visibilities.get(sid).map(|v| v.default_visible()));
+                result["sidebars"] = self
+                    .visibilities
+                    .get(sid)
+                    .map(|v| v.inspect())
+                    .unwrap_or(json!([]));
+                result["session_sidebars"] = json!(
+                    self.visibilities
+                        .iter()
+                        .map(|(sid, v)| (sid, v.visibility()))
+                        .collect::<BTreeMap<_, _>>()
+                );
                 result["session_visibility"] = json!(
                     self.visibilities
                         .iter()
-                        .map(|(sid, v)| (sid, v.visible))
+                        .map(|(sid, v)| (sid, v.default_visible()))
                         .collect::<BTreeMap<_, _>>()
                 );
                 Ok(result)
@@ -87,10 +106,11 @@ impl Service {
                     .visibilities
                     .get_mut(&sid)
                     .context("Run agentodon start in this window first, or specify --session")?;
-                visibility.set(if kind == "toggle" {
-                    !visibility.visible
+                let result = visibility.set(sidebars::target(command), Operation::parse(kind)?)?;
+                Ok(if sidebars::target(command).is_some() {
+                    result
                 } else {
-                    kind == "show"
+                    json!({"visible":result["visible"]})
                 })
             }
             "next" | "previous" | "resolve-next" | "resolve-previous" => {
@@ -195,7 +215,7 @@ pub fn prune_pickers(client: &str, views: &BTreeMap<String, Value>) -> Result<bo
     }
     Ok(!pending)
 }
-pub fn watch_visibility(client: &str, session: Option<&str>) -> Result<()> {
+pub fn watch_visibility(client: &str, session: Option<&str>, all_sidebars: bool) -> Result<()> {
     let signals = Signals::new()?;
     let parent = unsafe { libc::getppid() };
     let (send, receive) = unbounded();
@@ -204,6 +224,16 @@ pub fn watch_visibility(client: &str, session: Option<&str>) -> Result<()> {
     let mut output = std::io::stdout().lock();
     while unsafe { libc::getppid() } == parent && !signals.stopped.load(Ordering::Acquire) {
         if let Ok(snapshot) = receive.recv_timeout(Duration::from_millis(500)) {
+            if all_sidebars {
+                let sid = require_session(session)?;
+                let value = json!({"sidebars":sidebars::scoped_visibility(&snapshot,sid)});
+                if previous.as_ref() != Some(&value) {
+                    writeln!(output, "{value}")?;
+                    output.flush()?;
+                    previous = Some(value);
+                }
+                continue;
+            }
             let visible = if let Some(session) = session {
                 Some(
                     snapshot["session_visibility"][session]
@@ -213,10 +243,11 @@ pub fn watch_visibility(client: &str, session: Option<&str>) -> Result<()> {
             } else {
                 snapshot["visible"].as_bool()
             };
-            if visible.is_some() && visible != previous {
-                writeln!(output, "{}", json!({"visible":visible}))?;
+            let value = json!({"visible":visible});
+            if visible.is_some() && previous.as_ref() != Some(&value) {
+                writeln!(output, "{value}")?;
                 output.flush()?;
-                previous = visible;
+                previous = Some(value);
             }
         }
     }

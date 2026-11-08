@@ -3,7 +3,8 @@ use agentodon::{
     model::Model,
     process,
     service::Service,
-    state::{History, Visibility},
+    sidebars::Sidebars,
+    state::History,
     transport::{Rex, resolve_client},
 };
 use crossbeam_channel::unbounded;
@@ -99,7 +100,7 @@ fn visibility_commands_do_not_change_the_agent_model_or_other_sessions() {
     for sid in ["a", "b"] {
         visibilities.insert(
             sid.into(),
-            Visibility::at(directory.path().join(sid)).unwrap(),
+            Sidebars::at(directory.path().join(sid), None).unwrap(),
         );
     }
     let mut service = Service {
@@ -119,7 +120,7 @@ fn visibility_commands_do_not_change_the_agent_model_or_other_sessions() {
             .unwrap(),
         json!({"visible":false})
     );
-    assert!(service.visibilities["b"].visible);
+    assert!(service.visibilities["b"].default_visible());
     assert!(!service.stopped);
     assert_eq!(service.model.snapshot(None), before);
     assert!(service.command(&json!({"command":"toggle"})).is_err());
@@ -142,7 +143,11 @@ fn visibility_commands_do_not_change_the_agent_model_or_other_sessions() {
         json!({"block_id":null})
     );
     assert!(service.command(&json!({"command":"bogus"})).is_err());
-    assert!(!Visibility::at(directory.path().join("a")).unwrap().visible);
+    assert!(
+        !Sidebars::at(directory.path().join("a"), None)
+            .unwrap()
+            .default_visible()
+    );
 }
 
 #[test]

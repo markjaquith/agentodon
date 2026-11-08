@@ -144,7 +144,7 @@ fn run(args: Args) -> Result<Value> {
             Ok(Value::Null)
         }
         Command::WatchVisibility => {
-            service::watch_visibility(&client, session)?;
+            service::watch_visibility(&client, session, false)?;
             Ok(Value::Null)
         }
         Command::Start => launcher::start(
