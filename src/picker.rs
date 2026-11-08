@@ -1,0 +1,600 @@
+//! fzf chooser, fed exclusively by the shared event service and a private cache.
+use crate::{
+    control::{self, Subscription},
+    launcher,
+    model::{State, array, clean, scope_snapshot, text},
+    process,
+    service::require_session,
+    signals::Signals,
+    state::{self, Lock},
+    transport::Rex,
+    ui::{self, Palette},
+};
+use anyhow::{Context, Result, bail, ensure};
+use crossbeam_channel::{Receiver, unbounded};
+use serde_json::{Value, json};
+use std::{
+    env,
+    fs::File,
+    io::{IsTerminal, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    process::{Child, Command},
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+pub const LABEL: &str = "Agents";
+pub const VIEWS: [&str; 3] = ["attention", "working", "all"];
+fn picker_label(value: &Value) -> bool {
+    matches!(text(value), "Agents" | "Agentodon picker")
+}
+pub fn fzf_executable() -> Result<PathBuf> {
+    let mut candidates = vec![
+        env::var_os("AGENTODON_FZF").map(PathBuf::from),
+        process::which("fzf"),
+        Some("/opt/homebrew/bin/fzf".into()),
+        Some("/usr/local/bin/fzf".into()),
+    ];
+    if let Some(mise) = process::which("mise") {
+        if let Ok(output) = process::output(
+            Command::new(mise)
+                .arg("-C")
+                .arg(state::home())
+                .args(["which", "fzf"]),
+            Duration::from_secs(10),
+        ) {
+            if output.status.success() {
+                candidates.push(Some(String::from_utf8_lossy(&output.stdout).trim().into()));
+            }
+        }
+    }
+    if let Some(candidate) = candidates
+        .into_iter()
+        .flatten()
+        .find(|p| process::executable(p))
+    {
+        let output = process::output(
+            Command::new(&candidate).arg("--version"),
+            Duration::from_secs(5),
+        )?;
+        let version: Vec<u32> = String::from_utf8_lossy(&output.stdout)
+            .split(|c: char| !c.is_ascii_digit())
+            .take(2)
+            .filter_map(|p| p.parse().ok())
+            .collect();
+        ensure!(
+            output.status.success() && version.len() == 2 && (version[0], version[1]) >= (0, 74),
+            "Agentodon picker requires fzf 0.74 or newer"
+        );
+        return Ok(candidate.canonicalize()?);
+    }
+    bail!("Install fzf 0.74+ (brew install fzf), or set AGENTODON_FZF")
+}
+pub fn rows(snapshot: &Value, view: &str, colors: &Palette) -> Result<String> {
+    ensure!(VIEWS.contains(&view), "Unknown picker view");
+    let mut agents = ui::agents(snapshot);
+    if view == "attention" {
+        agents.retain(|a| matches!(a.state, State::Done | State::Blocked));
+        agents.sort_by_key(|a| {
+            std::cmp::Reverse(snapshot["state_changes"][&a.block_id].as_u64().unwrap_or(0))
+        });
+    } else if view == "working" {
+        agents.retain(|a| a.state == State::Working);
+    }
+    let mut result = String::new();
+    for agent in agents {
+        let seq = snapshot["state_changes"][&agent.block_id]
+            .as_u64()
+            .unwrap_or(0);
+        result.push_str(&format!(
+            "{}\t{}{}\x1b[0m  \x1b[1m{}\x1b[0m\x1b[2m · \x1b[0m{}\t{}\t{}\n",
+            agent.state.name(),
+            ui::color(&colors[agent.state.name()], false),
+            agent.state.icon(),
+            clean(&agent.title()),
+            clean(&agent.process),
+            seq,
+            clean(&agent.block_id)
+        ));
+    }
+    Ok(result)
+}
+pub fn initial_view(snapshot: &Value) -> &'static str {
+    let agents = ui::agents(snapshot);
+    if agents
+        .iter()
+        .any(|a| matches!(a.state, State::Done | State::Blocked))
+    {
+        "attention"
+    } else if agents.iter().any(|a| a.state == State::Working) {
+        "working"
+    } else {
+        "all"
+    }
+}
+pub fn header(view: &str, connected: bool) -> String {
+    let labels = ["Attention", "Working", "All"]
+        .iter()
+        .zip(VIEWS)
+        .map(|(label, name)| {
+            format!(
+                "{} {label} \x1b[0m",
+                if name == view {
+                    "\x1b[1;38;2;30;32;48;48;2;138;173;244m"
+                } else {
+                    "\x1b[38;2;128;135;162m"
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "{labels}{}\n ",
+        if connected {
+            ""
+        } else {
+            "\nAgentodon disconnected · waiting to reconnect"
+        }
+    )
+}
+pub fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+pub struct Cache {
+    pub directory: PathBuf,
+}
+impl Cache {
+    fn lock(&self) -> Result<Lock> {
+        Lock::acquire(&self.directory.join("lock"))
+    }
+    fn write(&self, name: &str, value: &str) -> Result<()> {
+        state::atomic_write(&self.directory.join(name), value.as_bytes(), 0o600)
+    }
+    pub fn read(&self, name: &str) -> Result<Value> {
+        state::read_json(&self.directory.join(name))
+    }
+    pub fn initialize(&self, snapshot: Value, client: &str, session: Option<&str>) -> Result<()> {
+        let snapshot = scope_snapshot(snapshot, session);
+        {
+            let _lock = self.lock()?;
+            self.write("meta",&json!({"client":client,"session":session,"active":initial_view(&snapshot),"version":0,"shown":0}).to_string())?;
+        }
+        self.update(&snapshot, false)
+    }
+    pub fn update(&self, snapshot: &Value, force: bool) -> Result<()> {
+        let _lock = self.lock()?;
+        let mut meta = self.read("meta")?;
+        let previous = if self.directory.join("snapshot").exists() {
+            self.read("snapshot")?
+        } else {
+            json!({})
+        };
+        let mut data = json!({});
+        for (key, default) in [
+            ("agents", json!([])),
+            ("state_changes", json!({})),
+            ("connected", json!(false)),
+        ] {
+            data[key] = snapshot
+                .get(key)
+                .or_else(|| previous.get(key))
+                .cloned()
+                .unwrap_or(default);
+        }
+        let scoped = scope_snapshot(data, meta["session"].as_str());
+        let data = json!({"agents":scoped["agents"],"state_changes":scoped["state_changes"],"connected":scoped["connected"]});
+        if data == previous && !force {
+            return Ok(());
+        }
+        let colors = ui::palette();
+        for view in VIEWS {
+            self.write(view, &rows(&data, view, &colors)?)?;
+            self.write(
+                &format!("header-{view}"),
+                &header(view, data["connected"] == true),
+            )?;
+        }
+        self.write("snapshot", &data.to_string())?;
+        meta["version"] = json!(meta["version"].as_u64().unwrap_or(0) + 1);
+        self.write("meta", &meta.to_string())
+    }
+    pub fn action(&self, action: &str, idle_ms: u64) -> Result<String> {
+        if action == "refresh" {
+            let meta = {
+                let _lock = self.lock()?;
+                self.read("meta")?
+            };
+            let command = json!({"command":"inspect","session":meta["session"]});
+            self.update(&control::request(text(&meta["client"]), command)?, true)?;
+        }
+        let _lock = self.lock()?;
+        let mut meta = self.read("meta")?;
+        match action {
+            "next" | "previous" => {
+                let index = VIEWS
+                    .iter()
+                    .position(|v| *v == text(&meta["active"]))
+                    .context("Invalid picker view")?;
+                meta["active"] = json!(VIEWS[(index + if action == "next" { 1 } else { 2 }) % 3]);
+            }
+            "periodic" => {
+                if idle_ms < 1000 || meta["shown"] == meta["version"] {
+                    return Ok(String::new());
+                }
+            }
+            "refresh" => {}
+            _ => bail!("Unknown picker action"),
+        }
+        meta["shown"] = meta["version"].clone();
+        self.write("meta", &meta.to_string())?;
+        let view = text(&meta["active"]);
+        ensure!(VIEWS.contains(&view), "Invalid picker view");
+        Ok(format!(
+            "transform-header(cat {})+reload(cat {})",
+            shell_quote(
+                &self
+                    .directory
+                    .join(format!("header-{view}"))
+                    .to_string_lossy()
+            ),
+            shell_quote(&self.directory.join(view).to_string_lossy())
+        ))
+    }
+}
+pub fn fzf_arguments(directory: &Path, active: &str, connected: bool) -> Result<Vec<String>> {
+    let runtime = launcher::binary()?;
+    let colors = ui::palette();
+    let command = |action| {
+        format!(
+            "{} picker-action --directory {} --picker-action {action}",
+            shell_quote(&runtime.to_string_lossy()),
+            shell_quote(&directory.to_string_lossy())
+        )
+    };
+    let theme = [
+        ("bg", colors["background"].as_str()),
+        ("bg+", &colors["selected"]),
+        ("fg", &colors["subtext"]),
+        ("fg+", &colors["text"]),
+        ("hl", "#8aadf4"),
+        ("hl+", "#8aadf4"),
+        ("pointer", "#8aadf4"),
+        ("prompt", &colors["subtext"]),
+        ("border", &colors["muted"]),
+    ]
+    .iter()
+    .map(|(k, v)| format!("{k}:{v}"))
+    .collect::<Vec<_>>()
+    .join(",");
+    let mut args: Vec<String> = [
+        "--ansi",
+        "--delimiter=\t",
+        "--with-nth=2",
+        "--id-nth=4",
+        "--track",
+        "--highlight-line",
+        "--layout=reverse",
+        "--info=hidden",
+        "--no-multi",
+        "--border=rounded",
+        "--border-label=",
+        "--prompt=  ",
+    ]
+    .iter()
+    .map(|s| (*s).into())
+    .collect();
+    args.extend([format!("--color={theme}"),format!("--header={}",header(active,connected)),format!("--bind=tab:transform:{}",command("next")),format!("--bind=btab:transform:{}",command("previous")),format!("--bind=ctrl-r:bg-transform:{}",command("refresh")),format!("--bind=every(1):bg-transform:{}",command("periodic")),"--bind=ctrl-n:down,ctrl-p:up,ctrl-a:beginning-of-line,ctrl-e:end-of-line,ctrl-b:backward-char,ctrl-f:forward-char,alt-b:backward-word,alt-f:forward-word,ctrl-u:unix-line-discard,ctrl-k:kill-line,ctrl-w:backward-kill-word,ctrl-y:yank,home:beginning-of-line,end:end-of-line,delete:delete-char,ctrl-c:abort,esc:abort".into()]);
+    Ok(args)
+}
+pub fn popup_bounds(count: usize, columns: f64, rows: f64) -> [f64; 4] {
+    let width = 0.94f64.min(60.0 / columns.max(1.0));
+    let height = 0.92f64.min((count + 9).max(10) as f64 / rows.max(1.0));
+    [(1.0 - width) / 2.0, (1.0 - height) / 2.0, width, height]
+}
+pub fn window_for<'a>(view: &'a Value, block: Option<&str>) -> Option<&'a Value> {
+    array(&view["windows"]).iter().find(|w| {
+        if let Some(block) = block {
+            array(&w["layers"])
+                .iter()
+                .flat_map(|l| array(&l["blocks"]))
+                .any(|b| b["block_id"] == block)
+        } else {
+            w["window_id"] == view["active_window_id"]
+        }
+    })
+}
+pub fn layout_rect(node: &Value, block: &str) -> Option<[f64; 4]> {
+    if node["block_id"] == block {
+        return Some(
+            node["rect"]
+                .as_array()
+                .filter(|a| a.len() == 4)
+                .map(|a| {
+                    std::array::from_fn(|i| a[i].as_f64().unwrap_or(if i < 2 { 0.0 } else { 1.0 }))
+                })
+                .unwrap_or([0.0, 0.0, 1.0, 1.0]),
+        );
+    }
+    if node.get("split").is_some() {
+        return layout_rect(&node["split"]["before"], block)
+            .or_else(|| layout_rect(&node["split"]["after"], block));
+    }
+    None
+}
+pub fn picker_context(rex: &Rex, session: &str, window: &Value) -> Result<(f64, f64, PathBuf)> {
+    let tiled = &window["layers"][0];
+    let terminals: Vec<_> = array(&tiled["blocks"])
+        .iter()
+        .filter(|b| b["creator_name"] == "com.superlogical.terminal")
+        .collect();
+    let Some(anchor) = terminals
+        .iter()
+        .find(|b| b["block_id"] == window["focused_block_id"])
+        .copied()
+        .or_else(|| terminals.first().copied())
+    else {
+        return Ok((100.0, 30.0, state::home()));
+    };
+    let bid = text(&anchor["block_id"]);
+    let size = rex.run(&["block", "call", "-s", session, "-b", bid, "size"])?;
+    let area = layout_rect(&tiled["layout"], bid).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let columns = size["columns"].as_f64().context("Invalid terminal width")? / area[2].max(0.01);
+    let rows = size["rows"].as_f64().context("Invalid terminal height")? / area[3].max(0.01);
+    let focused = array(&window["layers"])
+        .iter()
+        .flat_map(|l| array(&l["blocks"]))
+        .find(|b| {
+            b["block_id"] == window["focused_block_id"]
+                && b["creator_name"] == "com.superlogical.terminal"
+        })
+        .map(|b| text(&b["block_id"]))
+        .unwrap_or(bid);
+    let process = rex.run(&["block", "call", "-s", session, "-b", focused, "process"])?;
+    let cwd = PathBuf::from(text(&process["foreground"]["cwd"]));
+    Ok((
+        columns,
+        rows,
+        if cwd.is_dir() { cwd } else { state::home() },
+    ))
+}
+pub fn picker_layout(session: &str, client: &str, fzf: &Path, cwd: &Path) -> Result<Value> {
+    Ok(
+        json!({"block":{"flavor":"com.superlogical.terminal.shell","label":LABEL,"options":{"shell":"none","cwd":cwd,"exit":{"on_completion":false},"command":[launcher::binary()?,"picker-ui","--session",session,"--client",client,"--fzf",fzf]}}}),
+    )
+}
+pub fn ready_snapshot(client: &str, events: Option<&Receiver<Value>>) -> Result<Value> {
+    let mut snapshot = control::request(client, json!({"command":"inspect"}))?;
+    if snapshot["connected"] == true {
+        return Ok(snapshot);
+    }
+    let (send, receive) = unbounded();
+    let _stream = if events.is_none() {
+        Some(Subscription::start(client, send)?)
+    } else {
+        None
+    };
+    let events = events.unwrap_or(&receive);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while snapshot["connected"] != true {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        ensure!(
+            !remaining.is_zero(),
+            "Timed out waiting for Agentodon's initial agent snapshot"
+        );
+        snapshot = events
+            .recv_timeout(remaining)
+            .context("Timed out waiting for Agentodon's initial agent snapshot")?;
+    }
+    Ok(snapshot)
+}
+pub fn open_picker(
+    rex: &Rex,
+    session: Option<&str>,
+    client: &str,
+    block: Option<&str>,
+) -> Result<Value> {
+    let session = require_session(session)?;
+    let fzf = fzf_executable()?;
+    let _lock = state::lifecycle_lock(client)?;
+    let (mut active, _) = launcher::boot_service(session, client)?;
+    if active["connected"] != true {
+        active = ready_snapshot(client, None)?;
+    }
+    active = scope_snapshot(active, Some(session));
+    let view = rex.api("session.view", Some(session), json!({}))?;
+    let window = window_for(&view, block).context("The picker target tab no longer exists")?;
+    for layer in array(&window["layers"]) {
+        for b in array(&layer["blocks"]) {
+            if layer["kind"] == "floating" && picker_label(&b["label"]) {
+                let mut registry = state::load_registry(client)?;
+                registry["service_pid"] = active["pid"].clone();
+                if !registry["pickers"].is_object() {
+                    registry["pickers"] = json!({});
+                }
+                registry["pickers"][text(&layer["layer_id"])] = json!({"session_id":session,"block_id":b["block_id"],"revision":view["revision"]});
+                state::save_registry(client, &registry)?;
+                rex.api(
+                    "session.raise_layer",
+                    Some(session),
+                    json!({"layer_id":layer["layer_id"]}),
+                )?;
+                rex.api(
+                    "session.focus_block",
+                    Some(session),
+                    json!({"block_id":b["block_id"]}),
+                )?;
+                return Ok(
+                    json!({"layer_id":layer["layer_id"],"block_id":b["block_id"],"existing":true}),
+                );
+            }
+        }
+    }
+    let (columns, lines, cwd) = picker_context(rex, session, window)?;
+    let created = rex.api("session.new_layer",Some(session),json!({"window_id":window["window_id"],"bounds":popup_bounds(array(&active["agents"]).len(),columns,lines),"focus":true,"layout":picker_layout(session,client,&fzf,&cwd)?}))?;
+    let mut registry = state::load_registry(client)?;
+    registry["service_pid"] = active["pid"].clone();
+    let placed = rex.api("session.view", Some(session), json!({}))?;
+    if !registry["pickers"].is_object() {
+        registry["pickers"] = json!({});
+    }
+    registry["pickers"][text(&created["layer_id"])] = json!({"session_id":session,"block_id":created["block_ids"][0],"revision":placed["revision"]});
+    state::save_registry(client, &registry)?;
+    Ok(json!({"layer_id":created["layer_id"],"block_id":created["block_ids"][0]}))
+}
+pub fn finish_picker(
+    rex: &Rex,
+    session: &str,
+    client: &str,
+    layer: &str,
+    selected: Option<&str>,
+) -> Result<Value> {
+    let _lock = state::lifecycle_lock(client)?;
+    let mut registry = state::load_registry(client)?;
+    let entry = &registry["pickers"][layer];
+    if entry.is_null() || entry["session_id"] != session {
+        return Ok(Value::Null);
+    }
+    let view = rex
+        .api("session.view", Some(session), json!({}))
+        .unwrap_or(json!({"windows":[]}));
+    let exists = array(&view["windows"])
+        .iter()
+        .flat_map(|w| array(&w["layers"]))
+        .any(|l| {
+            l["layer_id"] == layer
+                && array(&l["blocks"])
+                    .iter()
+                    .any(|b| b["block_id"] == entry["block_id"] && picker_label(&b["label"]))
+        });
+    if exists {
+        rex.api(
+            "session.close_layer",
+            Some(session),
+            json!({"layer_id":layer}),
+        )?;
+    }
+    if let Some(pickers) = registry["pickers"].as_object_mut() {
+        pickers.remove(layer);
+    }
+    state::save_registry(client, &registry)?;
+    if exists {
+        if let Some(selected) = selected {
+            control::request(
+                client,
+                json!({"command":"focus","session":session,"block":selected}),
+            )?;
+        }
+    }
+    Ok(Value::Null)
+}
+pub fn run_picker(rex: &Rex, session: &str, client: &str, fzf: Option<&Path>) -> Result<()> {
+    ensure!(
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+        "The picker needs a terminal; use agentodon picker"
+    );
+    let block = env::var("REX_BLOCK").unwrap_or_default();
+    let view = rex.api("session.view", Some(session), json!({}))?;
+    let layer = array(&view["windows"])
+        .iter()
+        .flat_map(|w| array(&w["layers"]))
+        .find(|l| {
+            l["kind"] == "floating"
+                && array(&l["blocks"])
+                    .iter()
+                    .any(|b| b["block_id"] == block && picker_label(&b["label"]))
+        })
+        .map(|l| text(&l["layer_id"]).to_owned())
+        .context("The picker terminal is no longer in its floating layer")?;
+    let signals = Signals::new()?;
+    let mut child: Option<Child> = None;
+    let mut selected = None;
+    let result = (|| -> Result<()> {
+        let (send, events) = unbounded();
+        let _stream = Subscription::start(client, send)?;
+        let directory = tempfile::Builder::new()
+            .prefix("agentodon-picker-")
+            .tempdir()?;
+        let cache = Cache {
+            directory: directory.path().into(),
+        };
+        let snapshot = ready_snapshot(client, Some(&events))?;
+        cache.initialize(snapshot.clone(), client, Some(session))?;
+        let active = initial_view(&scope_snapshot(snapshot.clone(), Some(session)));
+        let mut output = tempfile::tempfile()?;
+        let executable = if let Some(path) = fzf {
+            path.to_owned()
+        } else {
+            fzf_executable()?
+        };
+        let mut command = Command::new(executable);
+        command
+            .args(fzf_arguments(
+                directory.path(),
+                active,
+                snapshot["connected"] == true,
+            )?)
+            .stdin(File::open(directory.path().join(active))?)
+            .stdout(output.try_clone()?);
+        for key in [
+            "FZF_DEFAULT_OPTS",
+            "FZF_DEFAULT_OPTS_FILE",
+            "FZF_DEFAULT_COMMAND",
+        ] {
+            command.env_remove(key);
+        }
+        child = Some(command.spawn()?);
+        loop {
+            if signals.stopped.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            if let Some(status) = child
+                .as_mut()
+                .context("Missing picker process")?
+                .try_wait()?
+            {
+                if status.success() {
+                    output.seek(SeekFrom::Start(0))?;
+                    let mut line = String::new();
+                    output.read_to_string(&mut line)?;
+                    let line = line.trim_matches('\n');
+                    if !line.is_empty() {
+                        selected = line.rsplit('\t').next().map(str::to_owned);
+                    }
+                } else {
+                    ensure!(
+                        matches!(status.code(), Some(1 | 130)),
+                        "fzf exited with status {status}"
+                    );
+                }
+                break;
+            }
+            if let Ok(mut snapshot) = events.recv_timeout(Duration::from_millis(100)) {
+                for latest in events.try_iter() {
+                    snapshot = latest;
+                }
+                cache.update(&snapshot, false)?;
+            }
+        }
+        Ok(())
+    })();
+    if let Some(child) = &mut child {
+        process::terminate(child);
+    }
+    let mut args: Vec<String> = [
+        "picker-finish",
+        "--session",
+        session,
+        "--client",
+        client,
+        "--layer",
+        &layer,
+    ]
+    .iter()
+    .map(|s| (*s).into())
+    .collect();
+    if let Some(selected) = selected {
+        args.extend(["--block".into(), selected]);
+    }
+    launcher::spawn_worker(&args, "picker.log")?;
+    result
+}

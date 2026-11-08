@@ -1,8 +1,12 @@
 pub mod assets;
 pub mod control;
+pub mod launcher;
 pub mod model;
+pub mod picker;
 pub mod process;
 pub mod service;
+pub mod setup;
 pub mod signals;
 pub mod state;
 pub mod transport;
+pub mod ui;
