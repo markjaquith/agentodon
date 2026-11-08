@@ -42,7 +42,11 @@ do)
  else
   cat "$AD_EVENTS"; exec sleep 60
  fi ;;
--C) printf '%s\n' '{"bindings":[{"keys":["cmd+shift+b"],"action":"agents_toggle"}]}' ;;
+-C)
+ if [ "$4" = agentodon_sidebar_config ]; then
+  if [ -f "$AD_CATALOG" ]; then cat "$AD_CATALOG"; else printf '%s\n' '{"bars":[{"id":"agents","title":"Agents","kind":"agents","visible":true}]}'; fi
+ else printf '%s\n' '{"bindings":[{"keys":["cmd+shift+b"],"action":"agents_toggle"}]}'
+ fi ;;
 api)
  method=''
  for part in "$@"; do
@@ -111,6 +115,7 @@ esac
             .env("AD_EVENTS", self.directory.path().join("events"))
             .env("AD_VIEW", self.directory.path().join("view"))
             .env("AD_CWD", self.directory.path())
+            .env("AD_CATALOG", self.directory.path().join("catalog"))
             .env(
                 "AD_LAYOUT_STARTED",
                 self.directory.path().join("layout-started"),

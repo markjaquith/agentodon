@@ -71,6 +71,161 @@ fn snapshot_hydrates_from_the_event_stream_without_an_attached_sidebar() {
 }
 
 #[test]
+fn sidebar_controls_switch_exclusive_peers_and_custom_content_execs_without_a_shell() {
+    let sandbox = Sandbox::new();
+    let _service = sandbox.start();
+    let catalog = json!({"bars":[
+        {"id":"agents","title":"Agents","kind":"agents","visible":true,"exclusive":"primary"},
+        {"id":"files","title":"Files","command":["/usr/bin/printf","%s\\n","literal ; $(not-a-command)","{session}"],"exclusive":"primary","focus":"retain"}
+    ]});
+    fs::write(
+        sandbox.directory.path().join("catalog"),
+        catalog.to_string(),
+    )
+    .unwrap();
+    struct Cleanup {
+        pid: Option<i32>,
+    }
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Some(pid) = self.pid {
+                if agentodon::launcher::controller_alive(Some(pid as u64), "s") {
+                    unsafe {
+                        libc::kill(pid, libc::SIGTERM);
+                    }
+                }
+            }
+        }
+    }
+    let mut cleanup = Cleanup { pid: None };
+    let result = sandbox
+        .command("show")
+        .args([
+            "--session",
+            "s",
+            "--client",
+            &sandbox.client,
+            "--sidebar",
+            "files",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let registry: Value = serde_json::from_slice(
+        &fs::read(sandbox.directory.path().join(format!(
+            "state/agentodon/{}.json",
+            sandbox.client.replace(':', "-")
+        )))
+        .unwrap(),
+    )
+    .unwrap();
+    cleanup.pid = registry["sessions"]["s"]["layout_pid"]
+        .as_i64()
+        .map(|pid| pid as i32);
+    let result: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(result["sidebars"], json!({"agents":false,"files":true}));
+    let inspect =
+        control::request(&sandbox.client, json!({"command":"inspect","session":"s"})).unwrap();
+    assert_eq!(inspect["session_sidebars"]["s"], result["sidebars"]);
+    let command = sandbox
+        .command("run-sidebar")
+        .args([
+            "--session",
+            "s",
+            "--client",
+            &sandbox.client,
+            "--sidebar",
+            "files",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        command.status.success(),
+        "{}",
+        String::from_utf8_lossy(&command.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&command.stdout),
+        "\x1b]2;Files\x07literal ; $(not-a-command)\ns\n"
+    );
+    let hidden = sandbox
+        .command("toggle")
+        .args([
+            "--session",
+            "s",
+            "--client",
+            &sandbox.client,
+            "--sidebar",
+            "files",
+        ])
+        .output()
+        .unwrap();
+    assert!(hidden.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&hidden.stdout).unwrap()["sidebars"],
+        json!({"agents":false,"files":false})
+    );
+}
+
+#[test]
+fn hiding_an_unattached_sidebar_persists_preference_without_starting_service_or_layout() {
+    let sandbox = Sandbox::new();
+    fs::write(
+        sandbox.directory.path().join("catalog"),
+        json!({"bars":[{"id":"files","title":"Files","command":["/bin/cat"]}]}).to_string(),
+    )
+    .unwrap();
+    let result = sandbox
+        .command("hide")
+        .args([
+            "--session",
+            "s",
+            "--client",
+            &sandbox.client,
+            "--sidebar",
+            "files",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(control::request(&sandbox.client, json!({"command":"inspect"})).is_err());
+    assert!(!sandbox.calls().contains("do -s"));
+    let state: Value = serde_json::from_slice(
+        &fs::read(
+            sandbox
+                .directory
+                .path()
+                .join("state/agentodon/s/sidebars.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(state["visible"], json!({"files":false}));
+    let bad = sandbox
+        .command("show")
+        .args([
+            "--session",
+            "s",
+            "--client",
+            &sandbox.client,
+            "--sidebar",
+            "typo",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    assert!(!sandbox.calls().contains("do -s"));
+}
+
+#[test]
 fn sidebar_start_uses_the_rust_binary_reuses_its_controller_and_detaches_only_its_bars() {
     let sandbox = Sandbox::new();
     let _service = sandbox.start();

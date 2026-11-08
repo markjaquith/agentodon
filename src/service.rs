@@ -70,6 +70,7 @@ impl Service {
                 let mut result = self.model.snapshot(session);
                 let sid = session.unwrap_or(&self.session);
                 result["session_id"] = json!(sid);
+                result["sidebar_api"] = json!(1);
                 result["pid"] = json!(std::process::id());
                 result["visible"] = json!(self.visibilities.get(sid).map(|v| v.default_visible()));
                 result["sidebars"] = self
@@ -92,6 +93,12 @@ impl Service {
                 Ok(result)
             }
             "toggle" | "show" | "hide" => {
+                if let Some(id) = command.get("sidebar").filter(|v| !v.is_null()) {
+                    ensure!(
+                        id.as_str().is_some_and(|id| !id.is_empty()),
+                        "Sidebar id must be a nonempty string"
+                    );
+                }
                 let sid = session
                     .map(str::to_owned)
                     .or_else(|| {

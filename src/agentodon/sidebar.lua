@@ -31,6 +31,8 @@ function module.register(config)
 	-- Validate the entire group before opening files, starting streams, or changing panes.
 	for _, definition in ipairs(definitions) do
 		local bar = {
+			id = definition.id or tostring(#bars + 1),
+			visible = false,
 			block = assert(definition.block, "Bar needs a block"),
 			placement = assert(placements[definition.placement or "left"], "Invalid bar placement"),
 			width = definition.size or 0.2,
@@ -52,6 +54,7 @@ function module.register(config)
 		assert(bar.labels[bar.block.label], "Bar title must be an ownership label")
 		bars[#bars + 1] = bar
 	end
+	local all_bars = bars
 	for _, bar in ipairs(bars) do
 		local saved = io.open(bar.state, "r")
 		if saved then
@@ -211,7 +214,8 @@ function module.register(config)
 			end
 		end
 	end
-	local maintain, timer, visible, released_at
+	local maintain, timer, released_at
+	local initialized = false
 	local mouse_down = false
 	local function defer()
 		if not timer then
@@ -222,7 +226,7 @@ function module.register(config)
 		end
 	end
 	maintain = function()
-		if visible == nil then
+		if not initialized then
 			return
 		end
 		local pointer, err =
@@ -243,24 +247,50 @@ function module.register(config)
 			return
 		end
 		released_at = nil
-		if not visible then
-			for _, bar in ipairs(bars) do
-				bar.last_splits, bar.initializing = {}, {}
+		local active = view().active_window_id
+		-- Remember work focus before removing a focused interactive bar. A hidden
+		-- retain-focus bar must never bounce typing into another sidebar.
+		for _, w in ipairs(view().windows or {}) do
+			for _, id in ipairs(work(w)) do
+				if id == w.focused_block_id then
+					last_focus[w.window_id] = id
+				end
 			end
-			local ids = {}
-			for _, w in ipairs(view().windows or {}) do
-				for _, layer in ipairs(w.layers or {}) do
-					for _, b in ipairs(layer.blocks or {}) do
-						if layer.kind ~= "floating" and owners[b.label] then
+		end
+		for _, w in ipairs(view().windows or {}) do
+			local ids, owned, hidden_focus = {}, false, false
+			for _, layer in ipairs(w.layers or {}) do
+				for _, b in ipairs(layer.blocks or {}) do
+					local bar = owners[b.label]
+					if layer.kind ~= "floating" and bar then
+						owned = true
+						if not bar.visible then
 							ids[#ids + 1] = b.block_id
+							hidden_focus = hidden_focus or w.focused_block_id == b.block_id
 						end
 					end
 				end
 			end
-			for _, id in ipairs(ids) do
-				assert(rex.call("block.close", { session_id = rex.session_id, block_id = id }))
+			local work_ids = work(w)
+			if owned and #work_ids == 0 then
+				assert(rex.session.close_window({ window_id = w.window_id }))
+				log({ kind = "empty-tab-closed", window = w.window_id })
+			else
+				for _, id in ipairs(ids) do
+					assert(rex.call("block.close", { session_id = rex.session_id, block_id = id }))
+				end
+				if hidden_focus then
+					local target = work_ids[1]
+					for _, id in ipairs(work_ids) do
+						if id == last_focus[w.window_id] then
+							target = id
+						end
+					end
+					if target then
+						assert(rex.session.focus_block({ block_id = target }))
+					end
+				end
 			end
-			return
 		end
 		for index, bar in ipairs(bars) do
 			for id, live in pairs(splits(bar, index)) do
@@ -279,14 +309,6 @@ function module.register(config)
 					assert(os.rename(bar.state .. ".tmp", bar.state))
 					log({ kind = "canonical-width-changed", window = id, ratio = bar.width })
 					break
-				end
-			end
-		end
-		local active = view().active_window_id
-		for _, w in ipairs(view().windows or {}) do
-			for _, id in ipairs(work(w)) do
-				if id == w.focused_block_id then
-					last_focus[w.window_id] = id
 				end
 			end
 		end
@@ -341,13 +363,25 @@ function module.register(config)
 				local line, rest = buffered:match("^([^\n]*)\n(.*)$")
 				buffered = rest
 				local state = assert(rex.json.decode(line))
-				if type(state.visible) == "boolean" then
-					visible, repairs = state.visible, 0
-					for _, bar in ipairs(bars) do
+				if type(state.visible) == "boolean" or type(state.sidebars) == "table" then
+					initialized, repairs = true, 0
+					bars = {}
+					for _, bar in ipairs(all_bars) do
+						bar.visible = state.sidebars and state.sidebars[bar.id] == true
+							or (not state.sidebars and state.visible == true)
 						bar.last_splits = {}
+						if bar.visible then
+							bars[#bars + 1] = bar
+						else
+							bar.initializing = {}
+						end
 					end
 					defer()
-					log({ kind = "visibility-changed", visible = visible })
+					log({
+						kind = "visibility-changed",
+						visible = state.visible,
+						sidebars = state.sidebars,
+					})
 				end
 			end
 		end,

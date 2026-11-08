@@ -169,7 +169,9 @@ impl Catalog {
             if bar.kind == Kind::Command {
                 let executable = &bar.command[0];
                 ensure!(
-                    if executable.contains('/') {
+                    if executable == "{binary}" {
+                        true
+                    } else if executable.contains('/') {
                         process::executable(Path::new(executable))
                     } else {
                         process::which(executable).is_some()
@@ -225,6 +227,10 @@ pub struct Sidebars {
 impl Sidebars {
     pub fn load(session: &str) -> Result<Self> {
         let directory = state::session_dir(session)?;
+        let path = directory.join("sidebars.json");
+        if path.exists() {
+            return Self::at(path, None);
+        }
         let legacy = directory.join("visibility.json");
         let visible = if legacy.exists() {
             Some(
@@ -235,7 +241,7 @@ impl Sidebars {
         } else {
             None
         };
-        Self::at(directory.join("sidebars.json"), visible)
+        Self::at(path, visible)
     }
     pub fn at(path: PathBuf, legacy_visible: Option<bool>) -> Result<Self> {
         if path.exists() {
@@ -374,4 +380,32 @@ pub fn parse_catalog(value: &Value) -> Result<Catalog> {
 }
 pub fn id_from_label(label: &Value) -> Option<&str> {
     text(label).strip_prefix(PREFIX)
+}
+
+pub fn layout_config(
+    catalog: &Catalog,
+    session: &str,
+    client: &str,
+    binary: &Path,
+) -> Result<Value> {
+    let directory = state::session_dir(session)?;
+    let mut bars = Vec::new();
+    for bar in &catalog.bars {
+        let state_path = if bar.id == "agents" {
+            directory.join("width.json")
+        } else {
+            let path = directory.join("bars").join(&bar.id);
+            state::private_dir(&path)?;
+            path.join("width.json")
+        };
+        let mut definition = json!({"id":bar.id,"placement":bar.placement,"size":bar.size,"focus":bar.focus,"state":state_path,"block":{"flavor":"com.superlogical.terminal.shell","label":bar.label(),"options":{"shell":"none","command":[binary,"run-sidebar","--sidebar",bar.id,"--session",session,"--client",client]}}});
+        if bar.id == "agents" {
+            definition["labels"] = json!(["Agents", "Agents sidebar", "Sidebar slot", "Sidebar"]);
+        }
+        if let Some(cwd) = &bar.cwd {
+            definition["block"]["options"]["cwd"] = json!(cwd);
+        }
+        bars.push(definition);
+    }
+    Ok(json!({"bars":bars,"excluded_labels":{"Agentodon picker":true}}))
 }

@@ -4,6 +4,9 @@ if type(config) ~= "table" then
 	config = {}
 end
 local binary = config.binary or "agentodon"
+local source = debug.getinfo(1, "S").source:gsub("^@", "")
+local directory = assert(source:match("^(.*)/"))
+local bars = assert(loadfile(directory .. "/bar-api.lua"))({ binary = binary })
 local function navigate(command)
 	return function(ctx)
 		local argv = { binary, "resolve-" .. command }
@@ -72,8 +75,8 @@ local function register_actions()
 	})
 	rex.action({
 		name = "agents_toggle",
-		title = "Toggle Agents Sidebar",
-		category = "Agents",
+		title = "Toggle Sidebar",
+		category = "Sidebars",
 		run = queued("queue-toggle"),
 	})
 	rex.action({
@@ -85,6 +88,8 @@ local function register_actions()
 end
 
 local module = {}
+module.agents = bars.agents
+module.sidebar = bars.handle
 local registered = false
 local bound = {}
 local defaults = { toggle = "cmd+b", picker = "cmd+o", next = "alt+j", previous = "alt+k" }
@@ -102,7 +107,7 @@ function module.setup(options)
 	end
 	assert(type(options) == "table", "Agentodon setup expects a table")
 	for name in pairs(options) do
-		assert(name == "keys", "Unknown Agentodon option: " .. tostring(name))
+		assert(name == "keys" or name == "sidebars", "Unknown Agentodon option: " .. tostring(name))
 	end
 	local keys = options.keys
 	assert(
@@ -118,10 +123,38 @@ function module.setup(options)
 			)
 		end
 	end
+	local definitions = options.sidebars
+	if definitions == nil then
+		definitions = { bars.agents() }
+	end
+	local prepared = bars.prepare(definitions)
+	if keys ~= false then
+		local reserved = {}
+		for name, default in pairs(defaults) do
+			local key = default
+			if keys and keys[name] ~= nil then
+				key = keys[name]
+			end
+			if key ~= false then
+				reserved[key] = name
+			end
+		end
+		for _, binding in ipairs(prepared.bindings) do
+			assert(
+				not reserved[binding[1]],
+				"Sidebar key "
+					.. binding[1]
+					.. " conflicts with keys."
+					.. tostring(reserved[binding[1]])
+					.. "; disable or remap that built-in key"
+			)
+		end
+	end
 	if not registered then
 		register_actions()
 		registered = true
 	end
+	bars.install(prepared)
 	-- Reconfiguration removes only our previous key/action pairs, not another
 	-- action a user may have since bound to the same key.
 	for name, key in pairs(bound) do

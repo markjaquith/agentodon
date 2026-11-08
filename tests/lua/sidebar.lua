@@ -606,6 +606,38 @@ tick()
 assert(saved["state.tmp"])
 assert(windows[1].layers[1].layout.split.ratio == 0.3)
 ]====],
+	[====[
+config.bars = {
+ {id="agents",block={label="Custom"},state="agents"},
+ {id="files",block={label="Files"},state="files",placement="right",focus="retain"},
+ {id="status",block={label="Status"},state="status",placement="bottom"},
+}
+sidebar.register(config)
+local function show_bars(values)
+ local decode=rex.json.decode
+ rex.json.decode=function() return {sidebars=values} end
+ visibility("state\n")
+ rex.json.decode=decode
+ tick(); tick()
+end
+show_bars({agents=true,status=true})
+local w=windows[1]
+assert(#w.layers[1].blocks==3 and w.layers[1].layout.split.before.block_id=="bar1")
+local status=w.layers[1].layout.split.after.split.after.block_id
+show_bars({files=true,status=true})
+assert(#w.layers[1].blocks==3)
+assert(w.layers[1].layout.split.after.block_id=="bar3")
+assert(w.layers[1].layout.split.before.split.after.block_id==status,"Unchanged bar recreated")
+w.focused_block_id="bar3"
+callbacks.session_view_changed(); tick()
+assert(w.focused_block_id=="bar3")
+show_bars({status=true})
+assert(w.focused_block_id=="work","Hiding interactive bar must restore work focus")
+assert(w.layers[1].layout.split.after.block_id==status)
+show_bars({})
+assert(w.layers[1].layout.block_id=="work" and #w.layers[1].blocks==1)
+assert(active=="tab")
+]====],
 }
 local original_open, original_rename = io.open, os.rename
 for index, code in ipairs(cases) do

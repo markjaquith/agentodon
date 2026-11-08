@@ -268,6 +268,9 @@ pub fn key_action(key: KeyEvent) -> Action {
 pub struct TerminalGuard;
 impl TerminalGuard {
     pub fn enter() -> Result<Self> {
+        Self::enter_titled("Agents")
+    }
+    pub fn enter_titled(title: &str) -> Result<Self> {
         ensure!(
             io::stdin().is_terminal() && io::stdout().is_terminal(),
             "The Agents sidebar needs a terminal; use agentodon start"
@@ -277,7 +280,8 @@ impl TerminalGuard {
         let mut out = io::stdout();
         write!(
             out,
-            "\x1b]2;Agents\x07\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1006h\x1b[2J"
+            "\x1b]2;{}\x07\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1006h\x1b[2J",
+            clean(title)
         )?;
         out.flush()?;
         Ok(guard)
@@ -294,19 +298,26 @@ impl Drop for TerminalGuard {
         let _ = terminal::disable_raw_mode();
     }
 }
-fn help_bindings(rex: &Rex, client: &str) -> Vec<String> {
+fn help_bindings(rex: &Rex, client: &str, sidebar: &str) -> Vec<String> {
     let Ok(keymap) = rex.run(&["-C", client, "keymap", "--json"]) else {
         return Vec::new();
     };
     array(&keymap["bindings"])
         .iter()
         .filter_map(|binding| {
-            let label = match text(&binding["action"]) {
+            let action = text(&binding["action"]);
+            let sidebar_prefix = format!("sidebar_{sidebar}_");
+            let label = match action {
                 "agents_toggle" => "toggle sidebar",
                 "agents_choose" => "choose agent",
                 "agents_next" => "next agent",
                 "agents_previous" => "previous agent",
-                _ => return None,
+                _ => match action.strip_prefix(&sidebar_prefix) {
+                    Some("toggle") => "toggle sidebar",
+                    Some("show") => "show sidebar",
+                    Some("hide") => "hide sidebar",
+                    _ => return None,
+                },
             };
             Some(clean(&format!(
                 "{}: {label}",
@@ -320,8 +331,20 @@ fn help_bindings(rex: &Rex, client: &str) -> Vec<String> {
         .collect()
 }
 pub fn run(rex: &Rex, session: &str, client: &str) -> Result<()> {
+    run_titled(rex, session, client, "Agents")
+}
+pub fn run_titled(rex: &Rex, session: &str, client: &str, title: &str) -> Result<()> {
+    run_sidebar(rex, session, client, "agents", title)
+}
+pub fn run_sidebar(
+    rex: &Rex,
+    session: &str,
+    client: &str,
+    sidebar: &str,
+    title: &str,
+) -> Result<()> {
     let signals = Signals::new()?;
-    let _terminal = TerminalGuard::enter()?;
+    let _terminal = TerminalGuard::enter_titled(title)?;
     let (send, receive) = crossbeam_channel::unbounded();
     let _stream = Subscription::start(client, send)?;
     let colors = palette();
@@ -385,7 +408,7 @@ pub fn run(rex: &Rex, session: &str, client: &str) -> Result<()> {
                 Action::Help => {
                     help = !help;
                     if help {
-                        bindings = help_bindings(rex, client);
+                        bindings = help_bindings(rex, client, sidebar);
                     }
                 }
                 Action::Escape => help = false,

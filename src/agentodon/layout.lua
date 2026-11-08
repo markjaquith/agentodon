@@ -8,6 +8,26 @@ local sidebar = assert(loadfile(directory .. "/sidebar.lua"))()
 local binary = assert(rex.args.binary)
 local client = assert(rex.args.client)
 
+if rex.args.config then
+	local file = assert(io.open(rex.args.config, "r"))
+	local plan = assert(rex.json.decode(file:read("*a")))
+	file:close()
+	plan.client = client
+	plan.log = assert(rex.args.log)
+	plan.pointer_command = { binary, "pointer-state" }
+	plan.visibility_command = {
+		binary,
+		"watch-visibility",
+		"--all-sidebars",
+		"--client",
+		client,
+		"--session",
+		rex.session_id,
+	}
+	sidebar.register(plan)
+	return
+end
+
 sidebar.register({
 	client = client,
 	log = assert(rex.args.log),

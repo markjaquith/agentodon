@@ -2,6 +2,7 @@ use agentodon::{
     control, launcher, picker,
     service::{self, Service, require_session},
     setup,
+    sidebars::{self, Kind, Operation, Sidebars},
     transport::Rex,
     ui,
 };
@@ -21,6 +22,9 @@ enum Command {
     Serve,
     Toggle,
     QueueToggle,
+    QueueSidebar,
+    #[value(hide = true)]
+    RunSidebar,
     Picker,
     QueuePicker,
     PickerUi,
@@ -68,6 +72,13 @@ struct Args {
     layer: Option<String>,
     #[arg(long)]
     fzf: Option<PathBuf>,
+    /// Sidebar ID (show/hide/toggle); omitted means the first configured sidebar.
+    #[arg(long)]
+    sidebar: Option<String>,
+    #[arg(long, value_parser=["show","hide","toggle"])]
+    operation: Option<String>,
+    #[arg(long)]
+    all_sidebars: bool,
 }
 fn pointer_state() -> Result<Value> {
     #[cfg(target_os = "macos")]
@@ -144,7 +155,7 @@ fn run(args: Args) -> Result<Value> {
             Ok(Value::Null)
         }
         Command::WatchVisibility => {
-            service::watch_visibility(&client, session, false)?;
+            service::watch_visibility(&client, session, args.all_sidebars)?;
             Ok(Value::Null)
         }
         Command::Start => launcher::start(
@@ -156,8 +167,54 @@ fn run(args: Args) -> Result<Value> {
         ),
         Command::Stop => launcher::stop(&rex, &client, session),
         Command::Shutdown => launcher::shutdown(&rex, &client),
-        Command::Toggle => launcher::toggle(&rex, &client, session),
+        Command::Toggle | Command::Show | Command::Hide => {
+            let operation = match args.command {
+                Command::Toggle => Operation::Toggle,
+                Command::Show => Operation::Show,
+                _ => Operation::Hide,
+            };
+            launcher::change_sidebar(&rex, &client, session, args.sidebar.as_deref(), operation)
+        }
         Command::QueueToggle => launcher::queue("toggle", &client, session, None),
+        Command::QueueSidebar => launcher::queue_sidebar(
+            &client,
+            session,
+            args.sidebar
+                .as_deref()
+                .context("queue-sidebar requires --sidebar")?,
+            Operation::parse(
+                args.operation
+                    .as_deref()
+                    .context("queue-sidebar requires --operation")?,
+            )?,
+        ),
+        Command::RunSidebar => {
+            let session = require_session(session)?;
+            let state = Sidebars::load(session)?;
+            let bar = state.catalog.get(
+                args.sidebar
+                    .as_deref()
+                    .context("run-sidebar requires --sidebar")?,
+            )?;
+            if bar.kind == Kind::Agents {
+                ui::run_sidebar(&rex, session, &client, &bar.id, &bar.title)?;
+                return Ok(Value::Null);
+            }
+            let command = sidebars::command_for(bar, session, &client, &launcher::binary()?);
+            use std::os::unix::process::CommandExt;
+            write!(std::io::stdout().lock(), "\x1b]2;{}\x07", bar.title)?;
+            std::io::stdout().flush()?;
+            let mut process = std::process::Command::new(&command[0]);
+            process
+                .args(&command[1..])
+                .env("REX_SESSION", session)
+                .env("REX_CLIENT", &client)
+                .env("AGENTODON_SIDEBAR", &bar.id);
+            if let Some(cwd) = &bar.cwd {
+                process.current_dir(cwd);
+            }
+            Err(process.exec().into())
+        }
         Command::Picker => picker::open_picker(&rex, session, &client, args.block.as_deref()),
         Command::QueuePicker => {
             picker::fzf_executable()?;
@@ -181,9 +238,7 @@ fn run(args: Args) -> Result<Value> {
                 .context("picker-finish requires --layer")?,
             args.block.as_deref(),
         ),
-        Command::Show
-        | Command::Hide
-        | Command::Next
+        Command::Next
         | Command::Previous
         | Command::ResolveNext
         | Command::ResolvePrevious

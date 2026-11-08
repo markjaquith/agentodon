@@ -77,3 +77,12 @@ fn scoping_never_leaks_foreign_selection_or_recency() {
     assert_eq!(scoped["agents"].as_array().unwrap().len(), 1);
     assert_eq!(scoped["state_changes"], json!({"1":3}));
 }
+
+#[test]
+fn custom_sidebar_programs_never_become_agents_or_tab_title_sources() {
+    let mut model = Model::new(Some("s"));
+    model.apply(&json!({"type":"session","view":{"session_id":"s","active_window_id":"w","windows":[{"window_id":"w","focused_block_id":"custom","layers":[{"blocks":[{"block_id":"custom","label":"Agentodon sidebar:files"}]}]}]}}));
+    model.apply(&json!({"type":"block","session_id":"s","block_id":"custom","info":{"process":{"foreground":{"name":"opencode"}},"status":{"records":[{"app":"opencode","state":"working"}]}}}));
+    assert!(model.entries(None).is_empty());
+    assert!(model.selected.is_none());
+}

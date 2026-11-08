@@ -4,6 +4,7 @@ use crate::{
     model::{array, text},
     process,
     service::require_session,
+    sidebars::{self, Catalog, Operation, Sidebars},
     state,
     transport::Rex,
 };
@@ -25,7 +26,7 @@ pub fn sidebar_blocks(view: &Value) -> Vec<&Value> {
         .flat_map(|w| array(&w["layers"]))
         .filter(|l| l["kind"] != "floating")
         .flat_map(|l| array(&l["blocks"]))
-        .filter(|b| LABELS.contains(&text(&b["label"])))
+        .filter(|b| sidebars::owned_label(text(&b["label"])))
         .collect()
 }
 pub fn binary() -> Result<PathBuf> {
@@ -137,7 +138,8 @@ pub fn start(
     width: Option<f64>,
 ) -> Result<Value> {
     let _lock = state::lifecycle_lock(client)?;
-    attach(rex, session, client, replace, width)
+    let catalog = sidebars::configured(rex, client)?;
+    attach(rex, session, client, replace, width, &catalog)
 }
 fn attach(
     rex: &Rex,
@@ -145,7 +147,9 @@ fn attach(
     client: &str,
     replace: Option<&str>,
     width: Option<f64>,
+    catalog: &Catalog,
 ) -> Result<Value> {
+    catalog.check_commands()?;
     let view = rex.api("session.view", Some(session), json!({}))?;
     ensure!(
         !array(&view["windows"]).is_empty(),
@@ -163,13 +167,26 @@ fn attach(
     let previous = registry["sessions"][session].clone();
     let active = inspect(client);
     if let Some(active) = &active {
+        ensure!(
+            active["sidebar_api"] == 1,
+            "Restart Agentodon to use the sidebar API; the running service predates it"
+        );
+    }
+    let previous_catalog = previous
+        .get("catalog")
+        .map(sidebars::parse_catalog)
+        .transpose()?
+        .unwrap_or_default();
+    let changed = previous_catalog != *catalog;
+    if let Some(active) = &active {
         if active["session_visibility"].get(session).is_some()
+            && !changed
             && controller_alive(previous["layout_pid"].as_u64(), session)
         {
             let mut result = previous;
             result["sidebar"] = sidebar_blocks(&view)
                 .iter()
-                .find(|b| b["label"] == "Agents")
+                .find(|b| b["label"] == catalog.bars[0].label())
                 .map(|b| b["block_id"].clone())
                 .unwrap_or(Value::Null);
             result["session_id"] = json!(session);
@@ -178,11 +195,26 @@ fn attach(
         }
     }
     let directory = state::session_dir(session)?;
-    let state_path = directory.join("width.json");
+    let state_path = if catalog.default_id() == "agents" {
+        directory.join("width.json")
+    } else {
+        directory
+            .join("bars")
+            .join(catalog.default_id())
+            .join("width.json")
+    };
     if width.is_some() || !state_path.exists() {
-        state::write_json(&state_path, &json!({"ratio":width.unwrap_or(0.2)}))?;
+        state::write_json(
+            &state_path,
+            &json!({"ratio":width.unwrap_or(catalog.bars[0].size)}),
+        )?;
     }
     let runtime = binary()?;
+    let config_path = directory.join("sidebar-layout.json");
+    state::write_json(
+        &config_path,
+        &sidebars::layout_config(catalog, session, client, &runtime)?,
+    )?;
     let resources = assets::directory()?;
     let previous_panels: Vec<_> = sidebar_blocks(&view)
         .iter()
@@ -201,8 +233,20 @@ fn attach(
             service = child;
             active
         };
-        control::request(client, json!({"command":"attach","session":session}))?;
         stop_process(previous["layout_pid"].as_u64(), session)?;
+        if changed {
+            for block in sidebar_blocks(&view) {
+                rex.api(
+                    "block.close",
+                    Some(session),
+                    json!({"block_id":block["block_id"]}),
+                )?;
+            }
+        }
+        control::request(
+            client,
+            json!({"command":"attach","session":session,"catalog":catalog}),
+        )?;
         if let Some(id) = replace {
             rex.api("block.close", Some(session), json!({"block_id":id}))?;
         }
@@ -214,6 +258,7 @@ fn attach(
             .args([
                 format!("log={}", directory.join("layout.jsonl").display()),
                 format!("state={}", state_path.display()),
+                format!("config={}", config_path.display()),
                 format!("binary={}", runtime.display()),
                 format!("client={client}"),
                 "--fail-fast".into(),
@@ -237,23 +282,33 @@ fn attach(
                 fs::read_to_string(directory.join("layout.log")).unwrap_or_default()
             );
             let current = rex.api("session.view", Some(session), json!({}))?;
-            let panels: Vec<_> = sidebar_blocks(&current)
-                .into_iter()
-                .filter(|b| b["label"] == "Agents")
-                .collect();
-            let visible = control::request(client, json!({"command":"inspect","session":session}))?
-                ["visible"]
-                .as_bool()
-                .unwrap_or(false);
-            if !visible || panels.len() == array(&current["windows"]).len() {
-                sidebar = panels.first().map(|b| b["block_id"].clone());
+            let snapshot =
+                control::request(client, json!({"command":"inspect","session":session}))?;
+            let visibility = sidebars::scoped_visibility(&snapshot, session);
+            let ready_bars = array(&current["windows"]).iter().all(|w| {
+                catalog.bars.iter().all(|bar| {
+                    let count = array(&w["layers"])
+                        .iter()
+                        .filter(|l| l["kind"] != "floating")
+                        .flat_map(|l| array(&l["blocks"]))
+                        .filter(|b| b["label"] == bar.label())
+                        .count();
+                    count == usize::from(visibility[&bar.id].as_bool().unwrap_or(false))
+                })
+            });
+            if ready_bars {
+                let label = catalog.bars[0].label();
+                sidebar = sidebar_blocks(&current)
+                    .iter()
+                    .find(|b| b["label"] == label)
+                    .map(|b| b["block_id"].clone());
                 ready = true;
                 break;
             }
             thread::sleep(Duration::from_millis(50));
         }
         ensure!(ready, "Agents views did not become ready");
-        let result = json!({"sidebar":sidebar,"layout_pid":controller.as_ref().context("Missing controller")?.id()});
+        let result = json!({"sidebar":sidebar,"layout_pid":controller.as_ref().context("Missing controller")?.id(),"catalog":catalog});
         registry["service_pid"] = active["pid"].clone();
         registry["sessions"][session] = result.clone();
         state::save_registry(client, &registry)?;
@@ -269,7 +324,7 @@ fn attach(
         }
         if let Ok(current) = rex.api("session.view", Some(session), json!({})) {
             for b in sidebar_blocks(&current) {
-                if b["label"] == "Agents" && !previous_panels.contains(&b["block_id"]) {
+                if !previous_panels.contains(&b["block_id"]) {
                     let _ = rex.api(
                         "block.close",
                         Some(session),
@@ -288,6 +343,15 @@ fn attach(
     result
 }
 pub fn toggle(rex: &Rex, client: &str, session: Option<&str>) -> Result<Value> {
+    change_sidebar(rex, client, session, None, Operation::Toggle)
+}
+pub fn change_sidebar(
+    rex: &Rex,
+    client: &str,
+    session: Option<&str>,
+    id: Option<&str>,
+    operation: Operation,
+) -> Result<Value> {
     let _lock = state::lifecycle_lock(client)?;
     let active = inspect(client);
     let session = session
@@ -302,18 +366,72 @@ pub fn toggle(rex: &Rex, client: &str, session: Option<&str>) -> Result<Value> {
         })
         .context("Run inside the desired Rex window, or specify --session")?;
     let registry = state::load_registry(client)?;
-    if active
+    let catalog = sidebars::configured(rex, client)?;
+    catalog.get(id.unwrap_or(catalog.default_id()))?;
+    if let Some(active) = &active {
+        ensure!(
+            active["sidebar_api"] == 1,
+            "Restart Agentodon to use the sidebar API; the running service predates it"
+        );
+    }
+    let running = active
         .as_ref()
         .is_some_and(|a| a["session_visibility"].get(&session).is_some())
         && controller_alive(
             registry["sessions"][&session]["layout_pid"].as_u64(),
             &session,
-        )
-    {
-        return control::request(client, json!({"command":"toggle","session":session}));
+        );
+    let previous = registry["sessions"][&session]
+        .get("catalog")
+        .map(sidebars::parse_catalog)
+        .transpose()?
+        .unwrap_or_default();
+    if !running && operation == Operation::Hide {
+        let mut state = Sidebars::load(&session)?;
+        state.configure(catalog)?;
+        let result = state.set(id, operation)?;
+        return Ok(if id.is_some() {
+            result
+        } else {
+            json!({"visible":result["visible"]})
+        });
     }
-    attach(rex, &session, client, None, None)?;
-    control::request(client, json!({"command":"show","session":session}))
+    if !running || previous != catalog {
+        attach(rex, &session, client, None, None, &catalog)?;
+    }
+    let operation = if !running && operation == Operation::Toggle {
+        Operation::Show
+    } else {
+        operation
+    };
+    control::request(
+        client,
+        json!({"command":operation.name(),"session":session,"sidebar":id}),
+    )
+}
+
+pub fn queue_sidebar(
+    client: &str,
+    session: Option<&str>,
+    id: &str,
+    operation: Operation,
+) -> Result<Value> {
+    ensure!(sidebars::valid_id(id), "Invalid sidebar id: {id}");
+    let session = require_session(session)?;
+    let args = [
+        operation.name(),
+        "--session",
+        session,
+        "--client",
+        client,
+        "--sidebar",
+        id,
+    ]
+    .iter()
+    .map(|s| (*s).into())
+    .collect::<Vec<String>>();
+    let child = spawn_worker(&args, "sidebars.log")?;
+    Ok(json!({"queued":true,"pid":child.id()}))
 }
 pub fn queue(
     command: &str,

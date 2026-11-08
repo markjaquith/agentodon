@@ -12,6 +12,9 @@ pub const INTERNAL_LABELS: &[&str] = &[
     "Agents",
     "Agentodon picker",
 ];
+fn internal_label(value: &str) -> bool {
+    INTERNAL_LABELS.contains(&value) || value.starts_with(crate::sidebars::PREFIX)
+}
 type Key = (String, String);
 
 pub fn text(value: &Value) -> &str {
@@ -226,7 +229,7 @@ impl Model {
         let blocks: Vec<&str> = array(&window["layers"])
             .iter()
             .flat_map(|l| array(&l["blocks"]))
-            .filter(|b| !INTERNAL_LABELS.contains(&text(&b["label"])))
+            .filter(|b| !internal_label(text(&b["label"])))
             .map(|b| text(&b["block_id"]))
             .collect();
         let focused = text(&window["focused_block_id"]);
@@ -263,7 +266,7 @@ impl Model {
                     .iter()
                     .flat_map(|l| array(&l["blocks"]))
                 {
-                    if INTERNAL_LABELS.contains(&text(&block["label"])) {
+                    if internal_label(text(&block["label"])) {
                         continue;
                     }
                     let bid = text(&block["block_id"]);

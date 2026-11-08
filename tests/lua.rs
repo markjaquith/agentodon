@@ -26,6 +26,10 @@ fn sidebar_layout_regressions() {
     run("sidebar", "sidebar");
 }
 #[test]
+fn declarative_sidebar_api() {
+    run("api", "actions");
+}
+#[test]
 fn rex_keyboard_binding_regressions() {
     run("bindings", "actions");
 }
