@@ -64,3 +64,39 @@ callbacks.session_view_changed()
 tick()
 assert(#windows == 0)
 """)
+
+	def test_all_placements_keep_size_as_the_bar_fraction(self):
+		for placement, direction, side, ratio in (
+			("left", "horizontal", "before", 0.15),
+			("right", "horizontal", "after", 0.85),
+			("top", "vertical", "before", 0.15),
+			("bottom", "vertical", "after", 0.85),
+		):
+			with self.subTest(placement=placement):
+				self.check_lua(f"""
+config.placement = "{placement}"
+config.size = 0.15
+sidebar.register(config)
+show(true)
+local s = windows[1].layers[1].layout.split
+assert(s.direction == "{direction}" and s["{side}"].block_id == "bar1")
+assert(math.abs(s.ratio - {ratio}) < 0.000001)
+tick()
+s.ratio = 0.4
+callbacks.session_view_changed()
+tick()
+assert(saved["state.tmp"] and s.ratio == 0.4)
+assert(windows[1].focused_block_id == "work")
+show(false)
+assert(windows[1].layers[1].layout.block_id == "work")
+""")
+
+	def test_invalid_placement_and_size_fail_before_mutation(self):
+		self.check_lua("""
+config.placement = "middle"
+assert(not pcall(sidebar.register, config))
+config.placement = "left"
+config.size = 1
+assert(not pcall(sidebar.register, config))
+assert(#windows[1].layers[1].blocks == 1)
+""")

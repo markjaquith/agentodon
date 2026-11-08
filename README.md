@@ -113,8 +113,11 @@ Rex block (title and content command), ownership labels, excluded labels, state/
 paths, pointer helper, and visibility command. The content command owns rendering
 and keyboard handling; agent tracking and shortcuts stay outside the layout module.
 
-This extraction retains the existing single left sidebar behavior. It does not
-change the CLI or installed Rex configuration.
+The registration accepts `placement = "left"` (the default), `"right"`, `"top"`,
+or `"bottom"`. `size = 0.2` is the initial fraction occupied by the bar along that
+axis; a saved divider size takes precedence. Right and bottom bars convert this
+fraction to Rex's before-side split ratio automatically. These are internal Lua
+registration options; the CLI and installed Agents configuration remain unchanged.
 
 ## License
 

@@ -2,6 +2,16 @@
 local module = {}
 
 function module.register(config)
+	local placements = {
+		left = { direction = "horizontal", side = "before", other = "after" },
+		right = { direction = "horizontal", side = "after", other = "before" },
+		top = { direction = "vertical", side = "before", other = "after" },
+		bottom = { direction = "vertical", side = "after", other = "before" },
+	}
+	local placement = assert(placements[config.placement or "left"], "Invalid bar placement")
+	local function split_ratio(size)
+		return placement.side == "before" and size or 1 - size
+	end
 	local client = assert(config.client)
 	local output = assert(io.open(config.log, "a"))
 	local function log(value)
@@ -11,7 +21,8 @@ function module.register(config)
 	local function view()
 		return assert(rex.session.view({}))
 	end
-	local width = 0.2
+	local width = config.size or 0.2
+	assert(type(width) == "number" and width > 0 and width < 1, "Invalid bar size")
 	local state_path = assert(config.state)
 	local saved = io.open(state_path, "r")
 	if saved then
@@ -76,11 +87,15 @@ function module.register(config)
 		local result = {}
 		for _, w in ipairs(view().windows or {}) do
 			local s = w.layers[1].layout.split
-			if s and s.direction == "horizontal" and s.before.block_id == slot(w) then
+			if
+				s
+				and s.direction == placement.direction
+				and s[placement.side].block_id == slot(w)
+			then
 				result[w.window_id] = {
 					split = s.split_id,
-					ratio = s.ratio,
-					work = assert(rex.json.encode(structure(s.after))),
+					ratio = split_ratio(s.ratio),
+					work = assert(rex.json.encode(structure(s[placement.other]))),
 				}
 			end
 		end
@@ -89,9 +104,9 @@ function module.register(config)
 	local function new_view(anchor)
 		return assert(rex.session.new_split({
 			anchor_id = anchor,
-			direction = "horizontal",
-			side = "before",
-			ratio = width,
+			direction = placement.direction,
+			side = placement.side,
+			ratio = split_ratio(width),
 			focus = false,
 			layout = rex.layout.block(config.block),
 		})).block_ids[1]
@@ -116,14 +131,18 @@ function module.register(config)
 					local valid = id
 						and (
 							#w.layers[1].blocks == 1
-							or (s and s.direction == "horizontal" and s.before.block_id == id)
+							or (
+								s
+								and s.direction == placement.direction
+								and s[placement.side].block_id == id
+							)
 						)
-					if valid and s and math.abs(s.ratio - width) > 0.000001 then
+					if valid and s and math.abs(s.ratio - split_ratio(width)) > 0.000001 then
 						assert(rex.session.resize_pane({
-							before_block_id = id,
+							before_block_id = first(s.before),
 							after_block_id = first(s.after),
-							direction = "horizontal",
-							ratio = width,
+							direction = placement.direction,
+							ratio = split_ratio(width),
 						}))
 						log({ kind = "width-synced", window = w.window_id, ratio = width })
 					elseif not valid then
@@ -144,8 +163,8 @@ function module.register(config)
 							assert(rex.session.move_block({
 								block_id = id,
 								anchor_block_id = temp,
-								direction = "horizontal",
-								side = "before",
+								direction = placement.direction,
+								side = placement.side,
 								ratio = 0.5,
 							}))
 							assert(
