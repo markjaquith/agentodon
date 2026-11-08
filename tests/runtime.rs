@@ -226,6 +226,47 @@ fn hiding_an_unattached_sidebar_persists_preference_without_starting_service_or_
 }
 
 #[test]
+fn old_services_cannot_misinterpret_a_custom_sidebar_request() {
+    let sandbox = Sandbox::new();
+    fs::write(
+        sandbox.directory.path().join("catalog"),
+        json!({"bars":[{"id":"files","title":"Files","command":["/bin/cat"]}]}).to_string(),
+    )
+    .unwrap();
+    let (send, receive) = crossbeam_channel::unbounded();
+    let server = control::Server::start(&sandbox.client, send).unwrap();
+    let responder = thread::spawn(move || {
+        let mut count = 0;
+        while let Ok(request) = receive.recv() {
+            assert_eq!(
+                request.command["command"], "inspect",
+                "No mutating request may reach an older service"
+            );
+            count += 1;
+            request.response.send(json!({"ok":true,"result":{"session_visibility":{"s":true},"visible":true,"pid":123}})).unwrap();
+        }
+        count
+    });
+    let result = sandbox
+        .command("show")
+        .args([
+            "--session",
+            "s",
+            "--client",
+            &sandbox.client,
+            "--sidebar",
+            "files",
+        ])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Restart Agentodon"));
+    assert!(!sandbox.calls().contains("do -s"));
+    drop(server);
+    assert!(responder.join().unwrap() > 0);
+}
+
+#[test]
 fn sidebar_start_uses_the_rust_binary_reuses_its_controller_and_detaches_only_its_bars() {
     let sandbox = Sandbox::new();
     let _service = sandbox.start();

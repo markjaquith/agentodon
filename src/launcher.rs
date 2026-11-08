@@ -186,7 +186,7 @@ fn attach(
             let mut result = previous;
             result["sidebar"] = sidebar_blocks(&view)
                 .iter()
-                .find(|b| b["label"] == catalog.bars[0].label())
+                .find(|b| catalog.bars[0].owns_label(text(&b["label"])))
                 .map(|b| b["block_id"].clone())
                 .unwrap_or(Value::Null);
             result["session_id"] = json!(session);
@@ -247,7 +247,7 @@ fn attach(
             client,
             json!({"command":"attach","session":session,"catalog":catalog}),
         )?;
-        if let Some(id) = replace {
+        if let Some(id) = replace.filter(|_| !changed) {
             rex.api("block.close", Some(session), json!({"block_id":id}))?;
         }
         let output = fs::File::create(directory.join("layout.log"))?;
@@ -291,16 +291,15 @@ fn attach(
                         .iter()
                         .filter(|l| l["kind"] != "floating")
                         .flat_map(|l| array(&l["blocks"]))
-                        .filter(|b| b["label"] == bar.label())
+                        .filter(|b| bar.owns_label(text(&b["label"])))
                         .count();
                     count == usize::from(visibility[&bar.id].as_bool().unwrap_or(false))
                 })
             });
             if ready_bars {
-                let label = catalog.bars[0].label();
                 sidebar = sidebar_blocks(&current)
                     .iter()
-                    .find(|b| b["label"] == label)
+                    .find(|b| catalog.bars[0].owns_label(text(&b["label"])))
                     .map(|b| b["block_id"].clone());
                 ready = true;
                 break;

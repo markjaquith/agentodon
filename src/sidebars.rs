@@ -79,6 +79,11 @@ impl Definition {
             format!("{PREFIX}{}", self.id)
         }
     }
+    pub fn owns_label(&self, label: &str) -> bool {
+        label == self.label()
+            || (self.id == "agents"
+                && ["Sidebar", "Sidebar slot", "Agents sidebar", "Agents"].contains(&label))
+    }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
