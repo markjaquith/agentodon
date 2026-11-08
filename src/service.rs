@@ -1,0 +1,244 @@
+//! One shared agent model and event feed per Rex app, independent of terminal panes.
+use crate::{
+    control::{Server, Subscription},
+    model::{Model, array, text},
+    signals::Signals,
+    state::{self, History, Lock, Visibility},
+    transport::{Rex, Stream},
+};
+use anyhow::{Context, Result, bail, ensure};
+use crossbeam_channel::{select, unbounded};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, io::Write, sync::atomic::Ordering, time::Duration};
+
+pub struct Service {
+    pub model: Model,
+    pub visibilities: BTreeMap<String, Visibility>,
+    pub stopped: bool,
+    pub session: String,
+    pub client: String,
+    pub rex: Rex,
+}
+impl Service {
+    pub fn new(rex: Rex, session: &str, client: &str, attach: bool) -> Result<Self> {
+        let registry = state::load_registry(client)?;
+        let mut visibilities = BTreeMap::new();
+        for sid in registry["sessions"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(sid, _)| sid.as_str())
+            .chain(attach.then_some(session))
+        {
+            visibilities.insert(sid.into(), Visibility::new(sid)?);
+        }
+        Ok(Self {
+            model: Model::new(Some(session)),
+            visibilities,
+            stopped: false,
+            session: session.into(),
+            client: client.into(),
+            rex,
+        })
+    }
+    pub fn command(&mut self, command: &Value) -> Result<Value> {
+        let kind = text(&command["command"]);
+        let session = command["session"].as_str();
+        match kind {
+            "attach" => {
+                let sid = require_session(session)?;
+                if !self.visibilities.contains_key(sid) {
+                    self.visibilities.insert(sid.into(), Visibility::new(sid)?);
+                }
+                self.command(&json!({"command":"inspect","session":sid}))
+            }
+            "detach" => {
+                if let Some(sid) = session {
+                    self.visibilities.remove(sid);
+                }
+                Ok(json!({"session_id":session,"attached":false}))
+            }
+            "inspect" => {
+                let mut result = self.model.snapshot(session);
+                let sid = session.unwrap_or(&self.session);
+                result["session_id"] = json!(sid);
+                result["pid"] = json!(std::process::id());
+                result["visible"] = json!(self.visibilities.get(sid).map(|v| v.visible));
+                result["session_visibility"] = json!(
+                    self.visibilities
+                        .iter()
+                        .map(|(sid, v)| (sid, v.visible))
+                        .collect::<BTreeMap<_, _>>()
+                );
+                Ok(result)
+            }
+            "toggle" | "show" | "hide" => {
+                let sid = session
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        if self.visibilities.len() == 1 {
+                            self.visibilities.keys().next().cloned()
+                        } else {
+                            None
+                        }
+                    })
+                    .context("Run inside the desired Rex window, or specify --session")?;
+                let visibility = self
+                    .visibilities
+                    .get_mut(&sid)
+                    .context("Run agentodon start in this window first, or specify --session")?;
+                visibility.set(if kind == "toggle" {
+                    !visibility.visible
+                } else {
+                    kind == "show"
+                })
+            }
+            "next" | "previous" | "resolve-next" | "resolve-previous" => {
+                let sid = require_session(session)?;
+                let delta = if kind.ends_with("next") { 1 } else { -1 };
+                let agent = self
+                    .model
+                    .navigate(delta, command["block"].as_str(), Some(sid));
+                if kind.starts_with("resolve-") {
+                    return Ok(serde_json::to_value(agent)?);
+                }
+                if let Some(agent) = &agent {
+                    self.rex.focus(agent, &self.client)?;
+                    self.model.view_agent(&agent.session_id, &agent.block_id);
+                }
+                Ok(json!({"block_id":agent.map(|a| a.block_id)}))
+            }
+            "focus" => {
+                let sid = require_session(session)?;
+                let agent = self
+                    .model
+                    .entries(Some(sid))
+                    .into_iter()
+                    .find(|a| command["block"] == a.block_id)
+                    .context("Agent no longer exists")?;
+                self.rex.focus(&agent, &self.client)?;
+                self.model.view_agent(sid, &agent.block_id);
+                Ok(json!({"block_id":agent.block_id}))
+            }
+            "quit" => {
+                self.stopped = true;
+                Ok(Value::Null)
+            }
+            _ => bail!("Unknown sidebar command"),
+        }
+    }
+    pub fn run(mut self) -> Result<()> {
+        let signals = Signals::new()?;
+        let mut history = History::new(&self.client)?;
+        history.load(&mut self.model);
+        let (events_tx, events) = unbounded();
+        let (commands_tx, commands) = unbounded();
+        let server = Server::start(&self.client, commands_tx)?;
+        let _stream = Stream::start(self.rex.clone(), events_tx)?;
+        server.publish(self.command(&json!({"command":"inspect"}))?);
+        let mut pending_prune = false;
+        while !self.stopped && !signals.stopped.load(Ordering::Acquire) {
+            let mut dirty = false;
+            select! {
+                recv(events) -> event => if let Ok(event) = event { pending_prune |= matches!(text(&event["type"]), "session" | "session_removed" | "ready"); self.model.apply(&event); dirty = true; },
+                recv(commands) -> request => if let Ok(request) = request { let response = match self.command(&request.command) { Ok(value) => json!({"ok":true,"result":value}), Err(error) => json!({"ok":false,"error":error.to_string()}) }; let _ = request.response.send(response); dirty = true; },
+                default(Duration::from_millis(50)) => {}
+            }
+            if dirty {
+                if self.model.connected && !self.model.hydrating {
+                    history.save(&self.model);
+                }
+                server.publish(self.command(&json!({"command":"inspect"}))?);
+            }
+            if pending_prune && self.model.connected && !self.model.hydrating {
+                pending_prune = !prune_pickers(&self.client, &self.model.sessions)?;
+            }
+        }
+        Ok(())
+    }
+}
+pub fn require_session(session: Option<&str>) -> Result<&str> {
+    session
+        .filter(|s| !s.is_empty())
+        .context("Run inside the desired Rex session, or specify --session")
+}
+pub fn prune_pickers(client: &str, views: &BTreeMap<String, Value>) -> Result<bool> {
+    let Some(_lock) = Lock::try_acquire(&state::registry_path(client)?.with_extension("lock"))?
+    else {
+        return Ok(false);
+    };
+    let mut registry = state::load_registry(client)?;
+    let mut changed = false;
+    let mut pending = false;
+    if let Some(pickers) = registry["pickers"].as_object_mut() {
+        pickers.retain(|_, picker| {
+            let view = views.get(text(&picker["session_id"]));
+            if view.is_some_and(|v| {
+                v["revision"].as_i64().unwrap_or(-1) < picker["revision"].as_i64().unwrap_or(0)
+            }) {
+                pending = true;
+                return true;
+            }
+            let present = view.is_some_and(|v| {
+                array(&v["windows"])
+                    .iter()
+                    .flat_map(|w| array(&w["layers"]))
+                    .flat_map(|l| array(&l["blocks"]))
+                    .any(|b| b["block_id"] == picker["block_id"])
+            });
+            changed |= !present;
+            present
+        });
+    }
+    if changed {
+        state::save_registry(client, &registry)?;
+    }
+    Ok(!pending)
+}
+pub fn watch_visibility(client: &str, session: Option<&str>) -> Result<()> {
+    let signals = Signals::new()?;
+    let parent = unsafe { libc::getppid() };
+    let (send, receive) = unbounded();
+    let _stream = Subscription::start(client, send)?;
+    let mut previous = None;
+    let mut output = std::io::stdout().lock();
+    while unsafe { libc::getppid() } == parent && !signals.stopped.load(Ordering::Acquire) {
+        if let Ok(snapshot) = receive.recv_timeout(Duration::from_millis(500)) {
+            let visible = if let Some(session) = session {
+                Some(
+                    snapshot["session_visibility"][session]
+                        .as_bool()
+                        .unwrap_or(false),
+                )
+            } else {
+                snapshot["visible"].as_bool()
+            };
+            if visible.is_some() && visible != previous {
+                writeln!(output, "{}", json!({"visible":visible}))?;
+                output.flush()?;
+                previous = visible;
+            }
+        }
+    }
+    Ok(())
+}
+pub fn snapshot(rex: Rex, session: Option<&str>) -> Result<Value> {
+    let (send, receive) = unbounded();
+    let _stream = Stream::start(rex, send)?;
+    let mut model = Model::new(session);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        ensure!(
+            !remaining.is_zero(),
+            "Timed out waiting for the initial Rex snapshot"
+        );
+        let event = receive
+            .recv_timeout(remaining)
+            .context("Timed out waiting for the initial Rex snapshot")?;
+        model.apply(&event);
+        if event["type"] == "ready" {
+            return Ok(model.snapshot(None));
+        }
+    }
+}
