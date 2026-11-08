@@ -104,6 +104,18 @@ and the site build/tests. Live Rex tests are manual only.
 
 See [`site/README.md`](site/README.md) for the website.
 
+### Sidebar internals
+
+`layout.lua` registers the Agents sidebar with one `sidebar.register({...})` call.
+`sidebar.lua` owns the event-driven per-tab layout, saved divider width, visibility
+stream, and returning focus to the last work pane. Its configuration supplies the
+Rex block (title and content command), ownership labels, excluded labels, state/log
+paths, pointer helper, and visibility command. The content command owns rendering
+and keyboard handling; agent tracking and shortcuts stay outside the layout module.
+
+This extraction retains the existing single left sidebar behavior. It does not
+change the CLI or installed Rex configuration.
+
 ## License
 
 [MIT](LICENSE)
