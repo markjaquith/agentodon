@@ -1,0 +1,79 @@
+use agentodon::model::{Model, agent_name, clean, scope_snapshot};
+use serde_json::{Value, json};
+
+// Captured from the original Python ModelTests/CompletionTests before migration.
+// Every operation includes its complete expected projection and persisted history.
+#[test]
+fn matches_original_model_histories() {
+    for (case_index, line) in include_str!("fixtures/model.jsonl").lines().enumerate() {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let mut model = Model::new(case["session"].as_str());
+        for (step_index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+            let args = &step["args"];
+            match step["method"].as_str().unwrap() {
+                "apply" => model.apply(&args[0]),
+                "view_agent" => {
+                    model.view_agent(args[0].as_str().unwrap(), args[1].as_str().unwrap())
+                }
+                "restore_tracking" => model.restore_tracking(&args[0]).unwrap(),
+                "navigate" => {
+                    let result = model.navigate(
+                        args[0].as_i64().unwrap() as i32,
+                        args[1].as_str(),
+                        args[2].as_str(),
+                    );
+                    assert_eq!(
+                        serde_json::to_value(result).unwrap(),
+                        step["result"],
+                        "case {case_index} step {step_index}: navigation"
+                    );
+                }
+                method => panic!("Unknown fixture method {method}"),
+            }
+            assert_eq!(
+                model.snapshot(None),
+                step["snapshot"],
+                "case {case_index} step {step_index}: snapshot"
+            );
+            assert_eq!(
+                model.tracking(),
+                step["tracking"],
+                "case {case_index} step {step_index}: history"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_history_does_not_partially_mutate_model() {
+    let mut model = Model::new(Some("session"));
+    let before = model.tracking();
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!({"version":1}),
+        json!({"version":1,"sequence":2,"agents":[{"session_id":"s","block_id":"b","process":"pi","reported":[],"state":"done","unviewed":true,"sequence":1}]}),
+    ] {
+        assert!(model.restore_tracking(&invalid).is_err());
+        assert_eq!(model.tracking(), before);
+    }
+}
+
+#[test]
+fn identity_and_control_sanitizing() {
+    assert_eq!(
+        agent_name("/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js").as_deref(),
+        Some("pi")
+    );
+    assert_eq!(agent_name("/projects/opencode/server.js"), None);
+    assert_eq!(clean("a\x1b\t\n工作\u{200b}"), "a工作");
+}
+
+#[test]
+fn scoping_never_leaks_foreign_selection_or_recency() {
+    let snapshot = json!({"agents":[{"session_id":"a","block_id":"1"},{"session_id":"b","block_id":"2"}],"selected":"2","session_selections":{"a":"1","b":"2"},"state_changes":{"1":3,"2":4}});
+    let scoped = scope_snapshot(snapshot, Some("a"));
+    assert_eq!(scoped["selected"], "1");
+    assert_eq!(scoped["agents"].as_array().unwrap().len(), 1);
+    assert_eq!(scoped["state_changes"], json!({"1":3}));
+}

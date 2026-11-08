@@ -7,3 +7,4 @@ dist/
 node_modules/
 site/.astro/
 .ruff_cache/
+target/
