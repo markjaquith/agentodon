@@ -5,15 +5,14 @@ if source:sub(1, 1) == "@" then
 end
 local directory = assert(source:match("^(.*)/"))
 local sidebar = assert(loadfile(directory .. "/sidebar.lua"))()
-local python = assert(rex.args.python)
-local main = assert(rex.args.main)
+local binary = assert(rex.args.binary)
 local client = assert(rex.args.client)
 
 sidebar.register({
 	client = client,
 	log = assert(rex.args.log),
 	state = assert(rex.args.state),
-	pointer = assert(rex.args.pointer),
+	pointer_command = { binary, "pointer-state" },
 	placement = "left",
 	focus = "return",
 	labels = { "Agents", "Agents sidebar", "Sidebar slot" },
@@ -23,12 +22,11 @@ sidebar.register({
 		label = "Agents",
 		options = {
 			shell = "none",
-			command = { python, main, "ui", "--session", rex.session_id, "--client", client },
+			command = { binary, "ui", "--session", rex.session_id, "--client", client },
 		},
 	},
 	visibility_command = {
-		python,
-		main,
+		binary,
 		"watch-visibility",
 		"--client",
 		client,

@@ -34,7 +34,14 @@ impl Sandbox {
 printf '%s\n' "$*" >> "$AD_LOG"
 case "$1" in
 client) printf '{"clients":[{"client_id":"%s","info":{"kind":"app"}}]}\n' "$AD_CLIENT" ;;
-do) cat "$AD_EVENTS"; exec sleep 60 ;;
+do)
+ if [ "$2" = -s ]; then
+  : > "$AD_LAYOUT_STARTED"
+  trap 'kill "$sleeper" 2>/dev/null; rm -f "$AD_LAYOUT_STARTED"; exit 0' TERM
+  while :; do sleep 1 & sleeper=$!; wait "$sleeper"; done
+ else
+  cat "$AD_EVENTS"; exec sleep 60
+ fi ;;
 -C) printf '%s\n' '{"bindings":[{"keys":["cmd+shift+b"],"action":"agents_toggle"}]}' ;;
 api)
  method=''
@@ -42,7 +49,8 @@ api)
   case "$part" in session.*|block.close) method="$part" ;; esac
  done
  case "$method" in
- session.view) cat "$AD_VIEW" ;;
+ session.view)
+  if [ -f "$AD_LAYOUT_STARTED" ]; then cat "$AD_SIDEBAR_VIEW"; else cat "$AD_VIEW"; fi ;;
  session.new_layer) printf '%s\n' '{"layer_id":"popup","block_ids":["picker"]}' ;;
  *) printf '{}\n' ;;
  esac ;;
@@ -66,6 +74,19 @@ esac
         };
         let view = json!({"session_id":"s","label":"Project","revision":1,"active_window_id":"w","windows":[{"window_id":"w","label":"Task","focused_block_id":"shell","layers":[{"layer_id":"tiled","kind":"tiled","layout":{"split":{"split_id":"work-split","direction":"horizontal","ratio":0.5,"before":{"block_id":"agent","rect":[0,0,0.5,1]},"after":{"block_id":"shell","rect":[0.5,0,0.5,1]}}},"blocks":[{"block_id":"agent","label":"shell","creator_name":"com.superlogical.terminal"},{"block_id":"shell","label":"shell","creator_name":"com.superlogical.terminal"}]}]}]});
         sandbox.set_view(&view);
+        let mut sidebar_view = view.clone();
+        let layer = &mut sidebar_view["windows"][0]["layers"][0];
+        let work = layer["layout"].clone();
+        layer["layout"] = json!({"split":{"split_id":"sidebar-split","direction":"horizontal","ratio":0.2,"before":{"block_id":"sidebar"},"after":work}});
+        layer["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"block_id":"sidebar","label":"Agents"}));
+        fs::write(
+            sandbox.directory.path().join("sidebar-view"),
+            sidebar_view.to_string(),
+        )
+        .unwrap();
         let events = [
             json!({"type":"reset"}),
             json!({"type":"session","view":view}),
@@ -90,6 +111,14 @@ esac
             .env("AD_EVENTS", self.directory.path().join("events"))
             .env("AD_VIEW", self.directory.path().join("view"))
             .env("AD_CWD", self.directory.path())
+            .env(
+                "AD_LAYOUT_STARTED",
+                self.directory.path().join("layout-started"),
+            )
+            .env(
+                "AD_SIDEBAR_VIEW",
+                self.directory.path().join("sidebar-view"),
+            )
             .env_remove("REX_SESSION")
             .env_remove("REX_CLIENT");
         command

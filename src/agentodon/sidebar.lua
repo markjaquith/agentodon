@@ -225,7 +225,8 @@ function module.register(config)
 		if visible == nil then
 			return
 		end
-		local pointer, err = rex.exec({ assert(config.pointer) }, { timeout = 1 })
+		local pointer, err =
+			rex.exec(config.pointer_command or { assert(config.pointer) }, { timeout = 1 })
 		assert(pointer and pointer.ok, err or "pointer query failed")
 		local p = assert(rex.json.decode(pointer.stdout))
 		now = p.time

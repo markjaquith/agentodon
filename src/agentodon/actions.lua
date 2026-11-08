@@ -1,18 +1,12 @@
 -- The shared tracker owns agent order; every shortcut stays in its caller's session.
-local source = debug.getinfo(1, "S").source
-if source:sub(1, 1) == "@" then
-	source = source:sub(2)
-end
-local directory = assert(source:match("^(.*)/"))
 local config = ...
 if type(config) ~= "table" then
 	config = {}
 end
-local python = config.python or "python3"
-local main = config.main or (directory .. "/runtime.py")
+local binary = config.binary or "agentodon"
 local function navigate(command)
 	return function(ctx)
-		local argv = { python, main, "resolve-" .. command }
+		local argv = { binary, "resolve-" .. command }
 		assert(ctx.session_id, "Choose a Rex session for agent navigation")
 		argv[#argv + 1] = "--session"
 		argv[#argv + 1] = ctx.session_id
@@ -45,7 +39,7 @@ local function navigate(command)
 end
 local function queued(command)
 	return function(ctx)
-		local argv = { python, main, command }
+		local argv = { binary, command }
 		if ctx.session_id then
 			argv[#argv + 1] = "--session"
 			argv[#argv + 1] = ctx.session_id

@@ -10,25 +10,28 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: jdx/mise-action@v3
       - run: hk check --all
 
   test:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.14"]
+        os: [macos-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python -m pip install . build
-      - run: brew install lua fzf
-      - run: clang -Wall -Wextra -Werror -fsyntax-only src/agentodon/pointer-state.c
-      - run: python -m unittest discover -s tests -v
-      - run: agentodon --version
-      - run: python -c 'from importlib.resources import files; root = files("agentodon"); assert all(root.joinpath(name).is_file() for name in ["actions.lua", "layout.lua", "stream.lua", "pointer-state.c", "runtime.py"])'
-      - run: python -m build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: jdx/mise-action@v3
+      - if: runner.os == 'macOS'
+        run: brew install lua
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: cargo test --all-targets --locked
+      - run: cargo build --release --locked
+      - run: ./target/release/agentodon --version
+      - run: cargo package --list --allow-dirty

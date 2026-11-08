@@ -38,7 +38,7 @@ impl Pty {
                     &mut slave,
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
-                    &mut size
+                    std::ptr::addr_of_mut!(size)
                 ),
                 0
             );
@@ -60,6 +60,7 @@ impl Pty {
             }
         }
     }
+    #[allow(clippy::useless_conversion)] // ioctl request types differ on macOS and Linux.
     fn spawn(&self, command: &mut Command) -> Running {
         // Keep the controlling session alive until the parent checks restored termios;
         // macOS revokes a session's slave PTY when its session leader exits.
@@ -124,6 +125,21 @@ impl Pty {
     fn send(&mut self, bytes: &[u8]) {
         self.master.write_all(bytes).unwrap();
     }
+    fn settle(&mut self) {
+        // fzf ignores input during synchronous transform/reload actions. Wait
+        // for its terminal output to go quiet rather than racing the next key.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut quiet_since = Instant::now();
+        while quiet_since.elapsed() < Duration::from_millis(200) {
+            let count = self.captured.len();
+            self.drain();
+            if self.captured.len() != count {
+                quiet_since = Instant::now();
+            }
+            assert!(Instant::now() < deadline, "Terminal did not settle");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
     fn assert_restored(&mut self) {
         self.drain();
         // SAFETY: the slave descriptor is still open and after is valid writable storage.
@@ -181,13 +197,10 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         if self.child.try_wait().unwrap().is_none() {
-            if let Ok(pid) = std::fs::read_to_string(self.pid_file.path())
-                .unwrap_or_default()
-                .parse::<i32>()
-            {
-                unsafe {
-                    libc::kill(pid, libc::SIGKILL);
-                }
+            // SAFETY: spawn created this test-owned session/process group. Kill
+            // the whole group on failure so fzf cannot outlive the test runner.
+            unsafe {
+                libc::kill(-(self.child.id() as i32), libc::SIGKILL);
             }
             let _ = self.child.kill();
             let mut bytes = [0; 65536];
@@ -266,15 +279,20 @@ fn fzf_real_pty_supports_filter_editing_view_switching_and_cancellation() {
             .env("FZF_DEFAULT_OPTS", "--invalid-option-that-must-be-ignored"),
     );
     pty.until("Task");
+    pty.settle();
     pty.send(b"q?jk");
     thread::sleep(Duration::from_millis(100));
     assert!(process.child.try_wait().unwrap().is_none());
     // Readline clear/yank, navigation while filtering, and both view directions.
-    pty.send(b"\x01\x0b\x19\x15\x0e\x10\t");
+    pty.send(b"\x01\x0b\x19\x15\x0e\x10");
+    pty.settle();
+    pty.send(b"\t");
     pty.until("244m All ");
+    pty.settle();
     pty.captured.clear();
     pty.send(b"\x1b[Z");
     pty.until("244m Working ");
+    pty.settle();
     pty.send(b"\x1b");
     pty.finish(&mut process);
 }

@@ -1,10 +1,10 @@
 amends "package://github.com/jdx/hk/releases/download/v2.5.0/hk@2.5.0#/Config.pkl"
 
 local formatters = new Mapping<String, Step> {
-	["python-format"] {
-		glob = "*.py"
-		check = "ruff format --check {{files}}"
-		fix = "ruff format {{files}}"
+	["rust-format"] {
+		glob = List("*.rs", "Cargo.toml")
+		check = "cargo fmt --all -- --check"
+		fix = "cargo fmt --all"
 	}
 	["lua-format"] {
 		glob = "*.lua"
@@ -20,9 +20,9 @@ local formatters = new Mapping<String, Step> {
 }
 
 local checks = (formatters) {
-	["python-lint"] {
-		glob = "*.py"
-		check = "ruff check {{files}}"
+	["rust-lint"] {
+		glob = List("*.rs", "Cargo.toml", "Cargo.lock")
+		check = "cargo clippy --all-targets --locked -- -D warnings"
 	}
 	["hook-config"] {
 		glob = "hk.pkl"

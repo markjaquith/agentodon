@@ -10,20 +10,22 @@ macOS only. An unofficial Rex integration.
 
 ## Install
 
-You'll need Rex with CLI/API and Lua support, Python 3.11+, and
-[uv](https://docs.astral.sh/uv/). Install Apple's Command Line Tools with
+You'll need Rex with CLI/API and Lua support and a stable
+[Rust toolchain](https://rustup.rs/). Install Apple's Command Line Tools with
 `xcode-select --install` if you haven't already. The floating switcher also
 requires fzf 0.74+ (`brew install fzf`).
 
 ```sh
 git clone https://github.com/markjaquith/agentodon.git
 cd agentodon
-uv tool install .
+cargo install --path . --locked
 agentodon setup
 ```
 
-`setup` configures and reloads Rex, preserving your existing settings. Agentodon
-isn't published to PyPI; install from this repository.
+`setup` configures and reloads Rex, preserving your existing settings. Add
+`~/.cargo/bin` to your PATH. Agentodon isn't published to crates.io; install from
+this repository. The installed executable embeds its Lua resources and does not
+require Python or a separate C helper.
 
 ## Use
 
@@ -76,7 +78,7 @@ To uninstall:
 ```sh
 agentodon shutdown
 agentodon unsetup
-uv tool uninstall agentodon
+cargo uninstall agentodon
 ```
 
 ## Development
@@ -88,19 +90,20 @@ mise install
 mise exec -- hk install --mise
 ```
 
-Pre-commit formats changed Python, Lua, and site/docs files. Pre-push checks
-formatting and Python lint without changing files. Run `mise exec -- hk check --all`
+Pre-commit formats Rust, Lua, and site/docs files. Pre-push checks formatting and
+Clippy without changing files. Run `mise exec -- hk check --all`
 to check everything, or `mise exec -- hk fix --all` to format it.
 
 ```sh
-uv tool install --editable .
-agentodon setup
-python3 -m unittest discover -s tests -v
-uv build
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --all-targets --locked
+cargo build --release --locked
 ```
 
-GitHub Actions runs lint, offline tests on Python 3.11 and 3.14, package builds,
-and the site build/tests. Live Rex tests are manual only.
+GitHub Actions runs lint, offline tests on macOS and Linux, release-profile builds,
+and the site build/tests. macOS remains the supported runtime host. See
+[`tests/README.md`](tests/README.md) for regression coverage and opt-in live checks.
 
 See [`site/README.md`](site/README.md) for the website.
 
@@ -110,7 +113,7 @@ See [`site/README.md`](site/README.md) for the website.
 `sidebar.lua` owns the event-driven per-tab layout, saved divider width, visibility
 stream, and returning focus to the last work pane. Its configuration supplies the
 Rex block (title and content command), ownership labels, excluded labels, state/log
-paths, pointer helper, and visibility command. The content command owns rendering
+paths, pointer command, and visibility command. The content command owns rendering
 and keyboard handling; agent tracking and shortcuts stay outside the layout module.
 
 The registration accepts `placement = "left"` (the default), `"right"`, `"top"`,
@@ -127,7 +130,7 @@ work layout. Each bar has its own command, placement, size, and saved divider:
 sidebar.register({
 	client = rex.args.client,
 	log = rex.args.log,
-	pointer = rex.args.pointer,
+	pointer_command = { binary, "pointer-state" },
 	visibility_command = { "my-visibility-stream" },
 	bars = {
 		{
@@ -164,6 +167,25 @@ the whole group. Hiding removes only the group's tiled bars, not floating picker
 or work panes. `focus = "return"` (the default) bounces focus back to the last work
 pane; `"retain"` allows an interactive content command to keep keyboard focus.
 Keyboard input and terminal cleanup remain the content command's responsibility.
+
+### Migrating a running Python installation
+
+Build with `cargo build --release --locked`, install with Cargo, and run
+`~/.cargo/bin/agentodon setup`. Existing socket messages, completion history,
+visibility, widths, and Rex settings remain compatible. Setup does not restart
+your service or replace existing panes.
+
+The four small Python entrypoint files in `src/agentodon/` are migration bridges
+only: old absolute-path pane commands and old console entrypoints exec the Rust
+binary from `target/release` (or `AGENTODON_BINARY`). There is no Python runtime
+implementation. Keep the bridges and the built binary while old sessions still
+reference this checkout. A running Python tracker remains Python until you
+explicitly stop it; it is not hot-replaced during a build or installation.
+
+When ready, inspect the attached sessions, run `agentodon shutdown`, then run
+`agentodon start` in each session you want attached. This briefly removes
+Agentodon's bars/pickers, not your work panes. Confirm `command -v agentodon`
+points at the Cargo-installed binary before removing an old uv installation.
 
 ## License
 

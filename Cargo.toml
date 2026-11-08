@@ -6,6 +6,7 @@ rust-version = "1.85"
 description = "A live agent sidebar and switcher for Rex"
 license = "MIT"
 repository = "https://github.com/markjaquith/agentodon"
+exclude = ["site/**", ".github/**", ".playwright-mcp/**"]
 
 [dependencies]
 anyhow = "1"

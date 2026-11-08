@@ -69,6 +69,87 @@ fn snapshot_hydrates_from_the_event_stream_without_an_attached_sidebar() {
     assert_eq!(snapshot["agents"][0]["process"], "pi");
     assert!(!sandbox.calls().contains("api call"));
 }
+
+#[test]
+fn sidebar_start_uses_the_rust_binary_reuses_its_controller_and_detaches_only_its_bars() {
+    let sandbox = Sandbox::new();
+    let _service = sandbox.start();
+    let output = sandbox
+        .command("start")
+        .args([
+            "--session",
+            "s",
+            "--client",
+            &sandbox.client,
+            "--width",
+            "0.27",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let first: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let pid = first["layout_pid"].as_i64().unwrap() as i32;
+    struct Controller(i32);
+    impl Drop for Controller {
+        fn drop(&mut self) {
+            if self.0 > 1 && agentodon::launcher::controller_alive(Some(self.0 as u64), "s") {
+                unsafe {
+                    libc::kill(self.0, libc::SIGTERM);
+                }
+            }
+        }
+    }
+    let mut controller = Controller(pid);
+    assert_eq!(first["sidebar"], "sidebar");
+    assert!(sandbox.calls().contains("binary="));
+    assert!(!sandbox.calls().contains("python="));
+    let second = sandbox
+        .command("start")
+        .args(["--session", "s", "--client", &sandbox.client])
+        .output()
+        .unwrap();
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let second: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(second["layout_pid"], first["layout_pid"]);
+    let state: Value = serde_json::from_slice(
+        &fs::read(
+            sandbox
+                .directory
+                .path()
+                .join("state/agentodon/s/width.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(state["ratio"], 0.27);
+    let stopped = sandbox
+        .command("stop")
+        .args(["--session", "s", "--client", &sandbox.client])
+        .output()
+        .unwrap();
+    assert!(
+        stopped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    controller.0 = 0;
+    assert_eq!(
+        control::request(&sandbox.client, json!({"command":"inspect"})).unwrap()["session_visibility"],
+        json!({})
+    );
+    assert!(
+        !sandbox.calls().contains("block.close"),
+        "Controller removed its simulated bars before detach; work panes must not be closed"
+    );
+}
 #[test]
 fn failed_config_validation_rolls_back_without_touching_custom_settings() {
     let sandbox = Sandbox::new();
@@ -96,6 +177,10 @@ fn failed_config_validation_rolls_back_without_touching_custom_settings() {
 }
 #[test]
 fn picker_floating_layout_is_registered_and_reused_without_sidebar_attachment() {
+    if agentodon::picker::fzf_executable().is_err() {
+        eprintln!("Skipping picker integration test: install fzf 0.74+");
+        return;
+    }
     let sandbox = Sandbox::new();
     let _service = sandbox.start();
     let mut view = sandbox.view();

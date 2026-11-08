@@ -1,4 +1,4 @@
-"""Absolute-path entry point used by Rex, independent of its PATH or cwd."""
+"""Legacy absolute-path entry point; existing Rex panes hand off to Rust."""
 
 from pathlib import Path
 import sys
