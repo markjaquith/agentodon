@@ -14,6 +14,8 @@ sidebar.register({
 	log = assert(rex.args.log),
 	state = assert(rex.args.state),
 	pointer = assert(rex.args.pointer),
+	placement = "left",
+	focus = "return",
 	labels = { "Agents", "Agents sidebar", "Sidebar slot" },
 	excluded_labels = { ["Agentodon picker"] = true },
 	block = {

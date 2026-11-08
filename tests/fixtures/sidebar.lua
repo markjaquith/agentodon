@@ -15,7 +15,10 @@ local windows = {
 }
 local active = "tab"
 local visibility
+local visibility_command
+local created = {}
 local clock = 0
+local detached = {}
 local function encode(value)
 	if type(value) ~= "table" then
 		return tostring(value)
@@ -97,10 +100,54 @@ rex = {
 		return true
 	end,
 	session = {
+		detach_block = function(options)
+			for _, w in ipairs(windows) do
+				local layer = w.layers[1]
+				for i, b in ipairs(layer.blocks) do
+					if b.block_id == options.block_id then
+						detached[b.block_id] = b
+						table.remove(layer.blocks, i)
+						layer.layout = remove(layer.layout, b.block_id)
+						return true
+					end
+				end
+			end
+			error("unknown block")
+		end,
+		move_block = function(options)
+			local block = assert(detached[options.block_id])
+			for _, w in ipairs(windows) do
+				local layer = w.layers[1]
+				local node = {
+					split = {
+						split_id = "repair",
+						direction = options.direction,
+						ratio = options.ratio,
+						before = {
+							block_id = options.side == "before" and block.block_id
+								or options.anchor_block_id,
+						},
+						after = {
+							block_id = options.side == "before" and options.anchor_block_id
+								or block.block_id,
+						},
+					},
+				}
+				local found
+				layer.layout, found = replace(layer.layout, options.anchor_block_id, node)
+				if found then
+					layer.blocks[#layer.blocks + 1] = block
+					detached[block.block_id] = nil
+					return true
+				end
+			end
+			error("unknown anchor")
+		end,
 		view = function()
 			return { windows = windows, active_window_id = active }
 		end,
 		new_split = function(options)
+			created[#created + 1] = options
 			sequence = sequence + 1
 			local id = "bar" .. sequence
 			for _, w in ipairs(windows) do
@@ -204,7 +251,8 @@ rex = {
 	end,
 }
 rex.exec = setmetatable({
-	start = function(_, options)
+	start = function(command, options)
+		visibility_command = command
 		visibility = options.stdout
 		return true
 	end,

@@ -1,18 +1,66 @@
--- Persistent per-tab sidebar views. Content and integration belong to the caller.
+-- One event-driven controller composes ordered bars around untouched work layouts.
 local module = {}
+local placements = {
+	left = { direction = "horizontal", side = "before", other = "after" },
+	right = { direction = "horizontal", side = "after", other = "before" },
+	top = { direction = "vertical", side = "before", other = "after" },
+	bottom = { direction = "vertical", side = "after", other = "before" },
+}
+
+local function split_ratio(bar, size)
+	return bar.placement.side == "before" and size or 1 - size
+end
+
+local function first(node)
+	return node.block_id or first(node.split.before)
+end
+
+local function structure(node)
+	if node.block_id then
+		return node.block_id
+	end
+	local s = node.split
+	return { s.split_id, s.direction, s.ratio, structure(s.before), structure(s.after) }
+end
 
 function module.register(config)
-	local placements = {
-		left = { direction = "horizontal", side = "before", other = "after" },
-		right = { direction = "horizontal", side = "after", other = "before" },
-		top = { direction = "vertical", side = "before", other = "after" },
-		bottom = { direction = "vertical", side = "after", other = "before" },
-	}
-	local placement = assert(placements[config.placement or "left"], "Invalid bar placement")
-	local function split_ratio(size)
-		return placement.side == "before" and size or 1 - size
-	end
 	local client = assert(config.client)
+	local bars, owners, paths = {}, {}, {}
+	local definitions = config.bars or { config }
+	assert(#definitions > 0, "Register at least one bar")
+	-- Validate the entire group before opening files, starting streams, or changing panes.
+	for _, definition in ipairs(definitions) do
+		local bar = {
+			block = assert(definition.block, "Bar needs a block"),
+			placement = assert(placements[definition.placement or "left"], "Invalid bar placement"),
+			width = definition.size or 0.2,
+			state = assert(definition.state, "Bar needs a state path"),
+			focus = definition.focus or "return",
+			labels = {},
+			last_splits = {},
+			initializing = {},
+		}
+		assert(type(bar.width) == "number" and bar.width > 0 and bar.width < 1, "Invalid bar size")
+		assert(bar.focus == "return" or bar.focus == "retain", "Invalid bar focus policy")
+		assert(not paths[bar.state], "Bars need distinct state paths")
+		paths[bar.state] = true
+		for _, label in ipairs(definition.labels or { bar.block.label }) do
+			assert(type(label) == "string" and label ~= "", "Bar needs ownership labels")
+			assert(not owners[label], "Bars need distinct ownership labels")
+			owners[label], bar.labels[label] = bar, true
+		end
+		assert(bar.labels[bar.block.label], "Bar title must be an ownership label")
+		bars[#bars + 1] = bar
+	end
+	for _, bar in ipairs(bars) do
+		local saved = io.open(bar.state, "r")
+		if saved then
+			local state = assert(rex.json.decode(saved:read("*a")))
+			saved:close()
+			assert(type(state.ratio) == "number" and state.ratio > 0 and state.ratio < 1)
+			bar.width = state.ratio
+		end
+	end
 	local output = assert(io.open(config.log, "a"))
 	local function log(value)
 		output:write(assert(rex.json.encode(value)), "\n")
@@ -21,30 +69,6 @@ function module.register(config)
 	local function view()
 		return assert(rex.session.view({}))
 	end
-	local width = config.size or 0.2
-	assert(type(width) == "number" and width > 0 and width < 1, "Invalid bar size")
-	local state_path = assert(config.state)
-	local saved = io.open(state_path, "r")
-	if saved then
-		local state = assert(rex.json.decode(saved:read("*a")))
-		saved:close()
-		assert(type(state.ratio) == "number" and state.ratio > 0 and state.ratio < 1)
-		width = state.ratio
-	end
-	local function save_width()
-		local file = assert(io.open(state_path .. ".tmp", "w"))
-		assert(file:write(assert(rex.json.encode({ ratio = width })), "\n"))
-		assert(file:close())
-		assert(os.rename(state_path .. ".tmp", state_path))
-	end
-	local function managed(b)
-		for _, label in ipairs(config.labels) do
-			if b.label == label then
-				return true
-			end
-		end
-		return false
-	end
 	local function window_by_id(id)
 		for _, w in ipairs(view().windows or {}) do
 			if w.window_id == id then
@@ -52,9 +76,9 @@ function module.register(config)
 			end
 		end
 	end
-	local function slot(w)
+	local function slot(w, bar)
 		for _, b in ipairs(w.layers[1].blocks or {}) do
-			if managed(b) then
+			if bar.labels[b.label] then
 				return b.block_id
 			end
 		end
@@ -63,143 +87,139 @@ function module.register(config)
 		local result = {}
 		for _, layer in ipairs(w.layers or {}) do
 			for _, b in ipairs(layer.blocks or {}) do
-				if not managed(b) and not config.excluded_labels[b.label] then
+				if not owners[b.label] and not (config.excluded_labels or {})[b.label] then
 					result[#result + 1] = b.block_id
 				end
 			end
 		end
 		return result
 	end
-	local function first(node)
-		if node.block_id then
-			return node.block_id
-		end
-		return first(node.split.before)
+	local function valid_split(node, id, bar)
+		local s = node and node.split
+		return id
+			and s
+			and s.direction == bar.placement.direction
+			and s[bar.placement.side].block_id == id
 	end
-	local function structure(node)
-		if node.block_id then
-			return node.block_id
+	-- Registration order is outermost to innermost. Never reparent the work subtree.
+	local function root_for(w, index)
+		local node = w.layers[1].layout
+		for i = 1, index - 1 do
+			local bar = bars[i]
+			if not valid_split(node, slot(w, bar), bar) then
+				return nil
+			end
+			node = node.split[bar.placement.other]
 		end
-		local s = node.split
-		return { s.split_id, s.direction, s.ratio, structure(s.before), structure(s.after) }
+		return node
 	end
-	local function splits()
+	local function splits(bar, index)
 		local result = {}
 		for _, w in ipairs(view().windows or {}) do
-			local s = w.layers[1].layout.split
-			if
-				s
-				and s.direction == placement.direction
-				and s[placement.side].block_id == slot(w)
-			then
+			local node = root_for(w, index)
+			if valid_split(node, slot(w, bar), bar) then
+				local s = node.split
 				result[w.window_id] = {
 					split = s.split_id,
-					ratio = split_ratio(s.ratio),
-					work = assert(rex.json.encode(structure(s[placement.other]))),
+					ratio = split_ratio(bar, s.ratio),
+					work = assert(rex.json.encode(structure(s[bar.placement.other]))),
 				}
 			end
 		end
 		return result
 	end
-	local function new_view(anchor)
+	local function new_view(anchor, bar)
 		return assert(rex.session.new_split({
 			anchor_id = anchor,
-			direction = placement.direction,
-			side = placement.side,
-			ratio = split_ratio(width),
+			direction = bar.placement.direction,
+			side = bar.placement.side,
+			ratio = split_ratio(bar, bar.width),
 			focus = false,
-			layout = rex.layout.block(config.block),
+			layout = rex.layout.block(bar.block),
 		})).block_ids[1]
 	end
-	local last_splits = {}
-	local initializing = {}
-	local now = 0
+	local now, repairs = 0, 0
 	local last_focus = {}
-	local repairs = 0
 	local function normalize()
 		for _, initial in ipairs(view().windows or {}) do
 			local w = window_by_id(initial.window_id)
 			if w then
-				local id = slot(w)
-				local work_ids = work(w)
-				if id and #work_ids == 0 then
+				local has_bar = false
+				for _, bar in ipairs(bars) do
+					has_bar = has_bar or slot(w, bar) ~= nil
+				end
+				if has_bar and #work(w) == 0 then
 					assert(rex.session.close_window({ window_id = w.window_id }))
 					log({ kind = "empty-tab-closed", window = w.window_id })
 				else
-					local root = w.layers[1].layout
-					local s = root.split
-					local valid = id
-						and (
-							#w.layers[1].blocks == 1
-							or (
-								s
-								and s.direction == placement.direction
-								and s[placement.side].block_id == id
-							)
-						)
-					if valid and s and math.abs(s.ratio - split_ratio(width)) > 0.000001 then
-						assert(rex.session.resize_pane({
-							before_block_id = first(s.before),
-							after_block_id = first(s.after),
-							direction = placement.direction,
-							ratio = split_ratio(width),
-						}))
-						log({ kind = "width-synced", window = w.window_id, ratio = width })
-					elseif not valid then
-						repairs = repairs + 1
-						assert(repairs <= 100, "repair safety limit reached")
-						local focus = w.focused_block_id
-						if id then
-							assert(rex.session.detach_block({ block_id = id }))
-						end
-						w = assert(window_by_id(w.window_id))
-						root = w.layers[1].layout
-						local temp = new_view(root.block_id or root.split.split_id)
-						-- The app can equalize a newly realized split after this RPC.
-						-- That initialization is not a user divider resize.
-						initializing[w.window_id] = now + 0.75
-						if id then
-							-- Repair a malformed sidebar within its own tab only.
-							assert(rex.session.move_block({
-								block_id = id,
-								anchor_block_id = temp,
-								direction = placement.direction,
-								side = placement.side,
-								ratio = 0.5,
+					for index, bar in ipairs(bars) do
+						w = assert(window_by_id(initial.window_id))
+						local id = slot(w, bar)
+						local root = assert(root_for(w, index), "Missing outer bar")
+						local s = root.split
+						local valid = id and (root.block_id == id or valid_split(root, id, bar))
+						if
+							valid
+							and s
+							and math.abs(s.ratio - split_ratio(bar, bar.width)) > 0.000001
+						then
+							assert(rex.session.resize_pane({
+								before_block_id = first(s.before),
+								after_block_id = first(s.after),
+								direction = bar.placement.direction,
+								ratio = split_ratio(bar, bar.width),
 							}))
-							assert(
-								rex.call(
-									"block.close",
-									{ session_id = rex.session_id, block_id = temp }
+							log({ kind = "width-synced", window = w.window_id, ratio = bar.width })
+						elseif not valid then
+							repairs = repairs + 1
+							assert(repairs <= 100 * #bars, "repair safety limit reached")
+							local focus = w.focused_block_id
+							if id then
+								assert(rex.session.detach_block({ block_id = id }))
+							end
+							w = assert(window_by_id(w.window_id))
+							root = assert(root_for(w, index))
+							local temp = new_view(root.block_id or root.split.split_id, bar)
+							-- Client equalization during realization is not a user divider resize.
+							bar.initializing[w.window_id] = now + 0.75
+							if id then
+								assert(rex.session.move_block({
+									block_id = id,
+									anchor_block_id = temp,
+									direction = bar.placement.direction,
+									side = bar.placement.side,
+									ratio = 0.5,
+								}))
+								assert(
+									rex.call(
+										"block.close",
+										{ session_id = rex.session_id, block_id = temp }
+									)
 								)
-							)
+							end
+							if focus then
+								assert(rex.session.focus_block({ block_id = focus }))
+							end
+							log({
+								kind = "view-created-or-repaired",
+								window = w.window_id,
+								block = id or temp,
+							})
 						end
-						if focus then
-							assert(rex.session.focus_block({ block_id = focus }))
-						end
-						log({
-							kind = "view-created-or-repaired",
-							window = w.window_id,
-							block = id or temp,
-						})
 					end
 				end
 			end
 		end
 	end
-	local maintain
-	local timer
+	local maintain, timer, visible, released_at
 	local mouse_down = false
-	local released_at
-	local visible
 	local function defer()
-		if timer then
-			return
+		if not timer then
+			timer = rex.after(0.05, function()
+				timer = nil
+				maintain()
+			end)
 		end
-		timer = rex.after(0.05, function()
-			timer = nil
-			maintain()
-		end)
 	end
 	maintain = function()
 		if visible == nil then
@@ -215,8 +235,7 @@ function module.register(config)
 			return
 		end
 		if mouse_down then
-			mouse_down = false
-			released_at = p.time
+			mouse_down, released_at = false, p.time
 		end
 		if released_at and p.time - released_at < 0.1 then
 			defer()
@@ -224,38 +243,42 @@ function module.register(config)
 		end
 		released_at = nil
 		if not visible then
-			last_splits = {}
-			initializing = {}
+			for _, bar in ipairs(bars) do
+				bar.last_splits, bar.initializing = {}, {}
+			end
+			local ids = {}
 			for _, w in ipairs(view().windows or {}) do
 				for _, layer in ipairs(w.layers or {}) do
 					for _, b in ipairs(layer.blocks or {}) do
-						if layer.kind ~= "floating" and managed(b) then
-							assert(
-								rex.call(
-									"block.close",
-									{ session_id = rex.session_id, block_id = b.block_id }
-								)
-							)
+						if layer.kind ~= "floating" and owners[b.label] then
+							ids[#ids + 1] = b.block_id
 						end
 					end
 				end
 			end
+			for _, id in ipairs(ids) do
+				assert(rex.call("block.close", { session_id = rex.session_id, block_id = id }))
+			end
 			return
 		end
-		-- Observe every existing tab's divider, not just the server's active tab.
-		for id, live in pairs(splits()) do
-			local previous = last_splits[id]
-			if
-				previous
-				and (not initializing[id] or now >= initializing[id])
-				and live.split == previous.split
-				and live.work == previous.work
-				and math.abs(live.ratio - previous.ratio) > 0.000001
-			then
-				width = live.ratio
-				save_width()
-				log({ kind = "canonical-width-changed", window = id, ratio = width })
-				break
+		for index, bar in ipairs(bars) do
+			for id, live in pairs(splits(bar, index)) do
+				local previous = bar.last_splits[id]
+				if
+					previous
+					and (not bar.initializing[id] or now >= bar.initializing[id])
+					and live.split == previous.split
+					and live.work == previous.work
+					and math.abs(live.ratio - previous.ratio) > 0.000001
+				then
+					bar.width = live.ratio
+					local file = assert(io.open(bar.state .. ".tmp", "w"))
+					assert(file:write(assert(rex.json.encode({ ratio = bar.width })), "\n"))
+					assert(file:close())
+					assert(os.rename(bar.state .. ".tmp", bar.state))
+					log({ kind = "canonical-width-changed", window = id, ratio = bar.width })
+					break
+				end
 			end
 		end
 		local active = view().active_window_id
@@ -270,28 +293,34 @@ function module.register(config)
 		if active and window_by_id(active) and view().active_window_id ~= active then
 			assert(rex.session.focus_window({ window_id = active }))
 		end
-		-- Clicking the list must not strand typing focus in a sidebar.
 		for _, w in ipairs(view().windows or {}) do
-			if w.window_id == active and w.focused_block_id == slot(w) then
-				local ids = work(w)
-				local target = ids[1]
-				for _, id in ipairs(ids) do
-					if id == last_focus[w.window_id] then
-						target = id
+			for _, bar in ipairs(bars) do
+				if
+					w.window_id == active
+					and bar.focus == "return"
+					and w.focused_block_id == slot(w, bar)
+				then
+					local ids = work(w)
+					local target = ids[1]
+					for _, id in ipairs(ids) do
+						if id == last_focus[w.window_id] then
+							target = id
+						end
 					end
-				end
-				if target then
-					assert(rex.session.focus_block({ block_id = target }))
+					if target then
+						assert(rex.session.focus_block({ block_id = target }))
+					end
 				end
 			end
 		end
-		last_splits = splits()
-		for id, deadline in pairs(initializing) do
-			if not last_splits[id] or now >= deadline then
-				initializing[id] = nil
-			else
-				-- Recheck after client realization even if no further event arrives.
-				defer()
+		for index, bar in ipairs(bars) do
+			bar.last_splits = splits(bar, index)
+			for id, deadline in pairs(bar.initializing) do
+				if not bar.last_splits[id] or now >= deadline then
+					bar.initializing[id] = nil
+				else
+					defer()
+				end
 			end
 		end
 	end
@@ -312,9 +341,10 @@ function module.register(config)
 				buffered = rest
 				local state = assert(rex.json.decode(line))
 				if type(state.visible) == "boolean" then
-					visible = state.visible
-					last_splits = {}
-					repairs = 0
+					visible, repairs = state.visible, 0
+					for _, bar in ipairs(bars) do
+						bar.last_splits = {}
+					end
 					defer()
 					log({ kind = "visibility-changed", visible = visible })
 				end

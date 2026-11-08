@@ -1,2 +1,2 @@
 include AGENTS.md
-recursive-include tests *.py
+recursive-include tests *.py *.lua
