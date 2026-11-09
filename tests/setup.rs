@@ -13,7 +13,7 @@ fn run(root: &Path, command: &str, extra: &[&str]) -> std::process::Output {
         .arg(root.join("rex"))
         .arg("--no-reload")
         .args(extra)
-        .env("XDG_STATE_HOME", root.join("state"))
+        .env("AGENTODON_STATE_DIR", root.join("state/agentodon"))
         .output()
         .unwrap()
 }

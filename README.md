@@ -70,6 +70,7 @@ agentodon shutdown   # Stop Agentodon everywhere; leave work panes intact
 ```
 
 Logs and state live in `~/.local/state/agentodon/` (or `$XDG_STATE_HOME/agentodon/`).
+Set `AGENTODON_STATE_DIR` to use a different directory for Agentodon alone.
 If Rex or fzf can't be found, set `AGENTODON_REX` or `AGENTODON_FZF` to its absolute
 path. After reinstalling or moving Agentodon, run `agentodon setup` again.
 

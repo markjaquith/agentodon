@@ -24,10 +24,15 @@ pub fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 pub fn root() -> Result<PathBuf> {
-    let path = env::var_os("XDG_STATE_HOME")
+    let path = env::var_os("AGENTODON_STATE_DIR")
+        .filter(|p| !p.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".local/state"))
-        .join("agentodon");
+        .unwrap_or_else(|| {
+            env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home().join(".local/state"))
+                .join("agentodon")
+        });
     private_dir(&path)?;
     Ok(path)
 }

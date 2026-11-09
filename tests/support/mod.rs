@@ -109,7 +109,10 @@ esac
         command.arg(action);
         command
             .env("AGENTODON_REX", &self.rex)
-            .env("XDG_STATE_HOME", self.directory.path().join("state"))
+            .env(
+                "AGENTODON_STATE_DIR",
+                self.directory.path().join("state/agentodon"),
+            )
             .env("AD_CLIENT", &self.client)
             .env("AD_LOG", self.directory.path().join("calls"))
             .env("AD_EVENTS", self.directory.path().join("events"))
