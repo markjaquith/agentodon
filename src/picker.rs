@@ -81,37 +81,6 @@ fn checked_fzf(candidate: &Path) -> Result<PathBuf> {
     })
 }
 
-#[cfg(test)]
-mod discovery_tests {
-    use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
-
-    #[test]
-    fn fzf_dispatcher_symlink_keeps_its_tool_name() {
-        let directory = tempfile::tempdir().unwrap();
-        let dispatcher = directory.path().join("dispatcher");
-        std::fs::write(
-            &dispatcher,
-            r#"#!/bin/sh
-case "${0##*/}:$1" in
-fzf:--version) printf '0.74.4 (test)\n' ;;
-fzf:--ansi) printf 'fzf dispatched\n' ;;
-*) printf 'dispatcher is not fzf\n' >&2; exit 2 ;;
-esac
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&dispatcher, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let shim = directory.path().join("fzf");
-        symlink(&dispatcher, &shim).unwrap();
-        let selected = checked_fzf(&shim).unwrap();
-        assert_eq!(selected, shim);
-        let result =
-            process::output(Command::new(selected).arg("--ansi"), Duration::from_secs(2)).unwrap();
-        assert!(result.status.success());
-        assert_eq!(result.stdout, b"fzf dispatched\n");
-    }
-}
 pub fn rows(snapshot: &Value, view: &str, colors: &Palette) -> Result<String> {
     ensure!(VIEWS.contains(&view), "Unknown picker view");
     let mut agents = ui::agents(snapshot);
@@ -639,4 +608,36 @@ pub fn run_picker(rex: &Rex, session: &str, client: &str, fzf: Option<&Path>) ->
     }
     launcher::spawn_worker(&args, "picker.log")?;
     result
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn fzf_dispatcher_symlink_keeps_its_tool_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let dispatcher = directory.path().join("dispatcher");
+        std::fs::write(
+            &dispatcher,
+            r#"#!/bin/sh
+case "${0##*/}:$1" in
+fzf:--version) printf '0.74.4 (test)\n' ;;
+fzf:--ansi) printf 'fzf dispatched\n' ;;
+*) printf 'dispatcher is not fzf\n' >&2; exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&dispatcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let shim = directory.path().join("fzf");
+        symlink(&dispatcher, &shim).unwrap();
+        let selected = checked_fzf(&shim).unwrap();
+        assert_eq!(selected, shim);
+        let result =
+            process::output(Command::new(selected).arg("--ansi"), Duration::from_secs(2)).unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"fzf dispatched\n");
+    }
 }
