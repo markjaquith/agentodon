@@ -341,7 +341,7 @@ impl Sidebars {
 /// An installed action returns data only: config checks never write state or launch work.
 pub fn configured(rex: &crate::transport::Rex, client: &str) -> Result<Catalog> {
     let value = rex
-        .run(&["-C", client, "do", "agentodon_sidebar_config", "--json"])
+        .as_client(client, &["do", "agentodon_sidebar_config", "--json"])
         .context("Read sidebar configuration; run agentodon setup to update Rex integration")?;
     let catalog: Catalog =
         serde_json::from_value(value).context("Invalid sidebar configuration returned by Rex")?;

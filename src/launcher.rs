@@ -97,6 +97,9 @@ pub fn boot_service(session: &str, client: &str) -> Result<(Value, Option<Child>
     if let Some(active) = inspect(client) {
         return Ok((active, None));
     }
+    if let Err(error) = adopt_history(client, &state::legacy_clients(client)?) {
+        eprintln!("Unable to adopt completion history: {error:#}");
+    }
     let mut child = spawn_worker(
         &[
             "serve".into(),
@@ -150,6 +153,7 @@ fn attach(
     catalog: &Catalog,
 ) -> Result<Value> {
     catalog.check_commands()?;
+    retire_legacy(rex, client)?;
     let view = rex.api("session.view", Some(session), json!({}))?;
     ensure!(
         !array(&view["windows"]).is_empty(),
@@ -502,7 +506,44 @@ pub fn stop(rex: &Rex, client: &str, session: Option<&str>) -> Result<Value> {
     detach(rex, client, &mut registry, &session)?;
     Ok(json!({"session_id":session,"attached":false}))
 }
+/// Copies the newest completion history kept under a legacy client ID, so done and
+/// blocked markers survive the move to a stable app identity.
+fn adopt_history(client: &str, legacy: &[String]) -> Result<()> {
+    let target = state::history_path(client)?;
+    if target.exists() {
+        return Ok(());
+    }
+    let mut newest = None;
+    for id in legacy {
+        let path = state::history_path(id)?;
+        if let Ok(modified) = path.metadata().and_then(|m| m.modified()) {
+            if newest.as_ref().is_none_or(|(time, _)| modified > *time) {
+                newest = Some((modified, path));
+            }
+        }
+    }
+    if let Some((_, path)) = newest {
+        if let Some(parent) = target.parent() {
+            state::private_dir(parent)?;
+        }
+        state::atomic_write(&target, &fs::read(path)?, 0o600)?;
+    }
+    Ok(())
+}
+/// Stops services, controllers, and pickers still bound to a legacy client ID, which a
+/// Rex app restart leaves pointing at an app that no longer exists.
+fn retire_legacy(rex: &Rex, client: &str) -> Result<()> {
+    let legacy = state::legacy_clients(client)?;
+    for id in &legacy {
+        shutdown_client(rex, id).with_context(|| format!("Retire Agentodon state for {id}"))?;
+    }
+    adopt_history(client, &legacy)
+}
 pub fn shutdown(rex: &Rex, client: &str) -> Result<Value> {
+    retire_legacy(rex, client)?;
+    shutdown_client(rex, client)
+}
+fn shutdown_client(rex: &Rex, client: &str) -> Result<Value> {
     let _lock = state::lifecycle_lock(client)?;
     let mut registry = state::load_registry(client)?;
     if let Some(pickers) = registry["pickers"].as_object() {

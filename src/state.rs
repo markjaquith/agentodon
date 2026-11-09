@@ -84,7 +84,45 @@ pub fn session_dir(session: &str) -> Result<PathBuf> {
     Ok(path)
 }
 pub fn registry_path(client: &str) -> Result<PathBuf> {
-    Ok(root()?.join(format!("{}.json", client.replace(':', "-"))))
+    let name: String = client
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    Ok(root()?.join(format!("{name}.json")))
+}
+/// Apps that Agentodon previously tracked by a per-launch client ID instead of `current`.
+/// Restarting the Rex app orphans these, so they are retired rather than reused.
+pub fn legacy_clients(current: &str) -> Result<Vec<String>> {
+    let mut clients = Vec::new();
+    for entry in fs::read_dir(root()?)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if !(name.starts_with("client-") && name.ends_with(".json")) {
+            continue;
+        }
+        let Ok(registry) = read_json(&path) else {
+            continue;
+        };
+        let client = crate::model::text(&registry["client_id"]);
+        if client.starts_with("client:") && client != current {
+            clients.push(client.to_owned());
+        }
+    }
+    Ok(clients)
+}
+pub fn history_path(client: &str) -> Result<PathBuf> {
+    Ok(root()?
+        .join("history")
+        .join(format!("{}.json", key(client))))
 }
 pub fn load_registry(client: &str) -> Result<Value> {
     let path = registry_path(client)?;
@@ -169,11 +207,7 @@ pub struct History {
 }
 impl History {
     pub fn new(client: &str) -> Result<Self> {
-        Ok(Self::at(
-            root()?
-                .join("history")
-                .join(format!("{}.json", key(client))),
-        ))
+        Ok(Self::at(history_path(client)?))
     }
     pub fn at(path: PathBuf) -> Self {
         Self { path, last: None }

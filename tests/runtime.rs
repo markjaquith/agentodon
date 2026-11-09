@@ -52,6 +52,35 @@ fn service_and_cli_preserve_session_scope_without_api_polling() {
     assert!(control::request(&sandbox.client, json!({"command":"bogus"})).is_err());
 }
 #[test]
+fn shutdown_retires_state_left_behind_by_a_restarted_app() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.directory.path().join("state/agentodon");
+    let history = root.join("history");
+    fs::create_dir_all(&history).unwrap();
+    let legacy = root.join("client-old.json");
+    fs::write(
+        &legacy,
+        json!({"client_id":"client:old","sessions":{},"pickers":{}}).to_string(),
+    )
+    .unwrap();
+    let tracking = json!({"version":1,"tracked":{}}).to_string();
+    let legacy_history = history.join(format!("{}.json", agentodon::state::key("client:old")));
+    fs::write(&legacy_history, &tracking).unwrap();
+    let result = sandbox
+        .command("shutdown")
+        .args(["--client", &sandbox.client])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(!legacy.exists());
+    let adopted = history.join(format!("{}.json", agentodon::state::key(&sandbox.client)));
+    assert_eq!(fs::read_to_string(adopted).unwrap(), tracking);
+}
+#[test]
 fn snapshot_hydrates_from_the_event_stream_without_an_attached_sidebar() {
     let sandbox = Sandbox::new();
     let result = sandbox

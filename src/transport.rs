@@ -57,19 +57,56 @@ impl Rex {
         argv.extend([method, &encoded]);
         self.run(&argv)
     }
+    /// Returns the app's stable identity: its label, which survives app restarts, or its
+    /// client ID when it has no label. Rex accepts either with `-C`.
     pub fn client(&self, target: Option<&str>) -> Result<String> {
+        if let Some(label) = target.filter(|t| !t.is_empty() && !t.starts_with("client:")) {
+            return Ok(label.into());
+        }
         resolve_client(&self.run(&["client", "ls", "--json"])?["clients"], target)
     }
+    /// Runs a command as the app. While a restarted app's predecessor is still waiting to
+    /// reconnect, its label can be unusable, so retry with the connected app's live ID.
+    pub fn as_client(&self, client: &str, args: &[&str]) -> Result<Value> {
+        let run = |target: &str| {
+            let mut argv = vec!["-C", target];
+            argv.extend_from_slice(args);
+            self.run(&argv)
+        };
+        let error = match run(client) {
+            Ok(value) => return Ok(value),
+            Err(error) => error,
+        };
+        let live = self
+            .run(&["client", "ls", "--json"])
+            .ok()
+            .and_then(|clients| {
+                array(&clients["clients"])
+                    .iter()
+                    .find(|c| {
+                        c["info"]["kind"] == "app"
+                            && connected(c)
+                            && (c["info"]["label"] == client || c["client_id"] == client)
+                    })
+                    .map(|c| text(&c["client_id"]).to_owned())
+            })
+            .filter(|id| id != client);
+        match live {
+            Some(id) => run(&id),
+            None => Err(error),
+        }
+    }
     pub fn focus(&self, agent: &Agent, client: &str) -> Result<()> {
-        self.run(&[
-            "-C",
+        self.as_client(
             client,
-            "do",
-            "session.select",
-            &format!("session_id={}", agent.session_id),
-            &format!("window_id={}", agent.window_id),
-            "--json",
-        ])?;
+            &[
+                "do",
+                "session.select",
+                &format!("session_id={}", agent.session_id),
+                &format!("window_id={}", agent.window_id),
+                "--json",
+            ],
+        )?;
         self.api(
             "session.focus_block",
             Some(&agent.session_id),
@@ -78,6 +115,11 @@ impl Rex {
         Ok(())
     }
 }
+fn connected(client: &Value) -> bool {
+    client["connection_state"]
+        .as_str()
+        .is_none_or(|state| state == "connected")
+}
 pub fn resolve_client(clients: &Value, target: Option<&str>) -> Result<String> {
     let caller = target.and_then(|target| array(clients).iter().find(|c| c["client_id"] == target));
     let cli = caller.is_some_and(|c| matches!(text(&c["info"]["kind"]), "cli" | "agent"));
@@ -85,6 +127,7 @@ pub fn resolve_client(clients: &Value, target: Option<&str>) -> Result<String> {
         .iter()
         .filter(|c| {
             c["info"]["kind"] == "app"
+                && connected(c)
                 && (target.is_none()
                     || cli
                     || c["client_id"] == target.unwrap_or("")
@@ -92,7 +135,13 @@ pub fn resolve_client(clients: &Value, target: Option<&str>) -> Result<String> {
         })
         .collect();
     ensure!(apps.len() == 1, "Choose a unique Rex app with --client");
-    Ok(text(&apps[0]["client_id"]).into())
+    let label = text(&apps[0]["info"]["label"]);
+    Ok(if label.is_empty() {
+        text(&apps[0]["client_id"])
+    } else {
+        label
+    }
+    .into())
 }
 
 pub struct Stream {

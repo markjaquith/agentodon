@@ -349,8 +349,28 @@ function module.register(config)
 	end
 	rex.on("session_view_changed", defer)
 	rex.on("active_window_changed", defer)
+	-- `client` is the app's label, which survives app restarts; events name a live client ID.
+	local owner_labels = {}
+	local function owned(owner)
+		if owner == client then
+			return true
+		end
+		if type(owner) ~= "string" or owner == "" then
+			return false
+		end
+		if owner_labels[owner] == nil then
+			local resolved = rex.call("target.resolve", { kinds = { "client" }, queries = { owner } })
+			local match = type(resolved) == "table" and resolved.results and resolved.results[1]
+			owner_labels[owner] = match
+					and match.status == "resolved"
+					and match.target
+					and match.target.label
+				or false
+		end
+		return owner_labels[owner] == client
+	end
 	rex.on("terminal.size_changed", function(ctx, ev)
-		if ev.owner == client then
+		if owned(ev.owner) then
 			defer()
 		end
 	end)

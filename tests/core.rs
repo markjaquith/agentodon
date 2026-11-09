@@ -153,14 +153,30 @@ fn visibility_commands_do_not_change_the_agent_model_or_other_sessions() {
 #[test]
 fn cli_context_resolves_only_a_unique_app() {
     let mut clients = json!([{"client_id":"app","info":{"kind":"app","label":"Mac"}},{"client_id":"cli","info":{"kind":"cli"}}]);
-    assert_eq!(resolve_client(&clients, Some("cli")).unwrap(), "app");
-    assert_eq!(resolve_client(&clients, Some("Mac")).unwrap(), "app");
+    assert_eq!(resolve_client(&clients, Some("cli")).unwrap(), "Mac");
+    assert_eq!(resolve_client(&clients, Some("Mac")).unwrap(), "Mac");
+    assert_eq!(resolve_client(&clients, Some("app")).unwrap(), "Mac");
     assert!(resolve_client(&clients, Some("typo")).is_err());
     clients
         .as_array_mut()
         .unwrap()
         .push(json!({"client_id":"other","info":{"kind":"app"}}));
     assert!(resolve_client(&clients, Some("cli")).is_err());
+}
+
+#[test]
+fn restarted_app_keeps_its_label_and_unlabeled_apps_use_their_id() {
+    // A restarted app gets a new ID while its predecessor waits to reconnect.
+    let clients = json!([
+        {"client_id":"client:old","connection_state":"disconnected","info":{"kind":"app","label":"Mac"}},
+        {"client_id":"client:new","connection_state":"connected","info":{"kind":"app","label":"Mac"}},
+        {"client_id":"client:cli","connection_state":"connected","info":{"kind":"cli"}}
+    ]);
+    assert_eq!(resolve_client(&clients, Some("client:cli")).unwrap(), "Mac");
+    assert_eq!(resolve_client(&clients, None).unwrap(), "Mac");
+    assert!(resolve_client(&clients, Some("client:old")).is_err());
+    let unlabeled = json!([{"client_id":"client:app","info":{"kind":"app"}}]);
+    assert_eq!(resolve_client(&unlabeled, None).unwrap(), "client:app");
 }
 
 #[test]

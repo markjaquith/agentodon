@@ -299,7 +299,7 @@ impl Drop for TerminalGuard {
     }
 }
 fn help_bindings(rex: &Rex, client: &str, sidebar: &str) -> Vec<String> {
-    let Ok(keymap) = rex.run(&["-C", client, "keymap", "--json"]) else {
+    let Ok(keymap) = rex.as_client(client, &["keymap", "--json"]) else {
         return Vec::new();
     };
     array(&keymap["bindings"])

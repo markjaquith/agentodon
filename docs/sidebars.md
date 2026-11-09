@@ -221,7 +221,8 @@ command = { "/bin/sh", "-lc", "exec my-status-command" }
 ```
 
 Exact argv tokens `"{session}"`, `"{client}"`, and `"{binary}"` expand to the target
-session, resolved app client, and Agentodon executable. Substrings aren't expanded.
+session, the Rex app (its label, which survives app restarts, or its client ID if it has
+no label; either works with `rex -C`), and Agentodon executable. Substrings aren't expanded.
 The command also receives `REX_SESSION`, `REX_CLIENT`, and `AGENTODON_SIDEBAR` in
 its environment.
 
