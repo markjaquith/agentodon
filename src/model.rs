@@ -542,8 +542,13 @@ impl Model {
             .iter()
             .map(|((_, bid), seq)| (bid, seq))
             .collect();
+        let active_windows: BTreeMap<_, _> = self
+            .sessions
+            .iter()
+            .map(|(sid, v)| (sid, &v["active_window_id"]))
+            .collect();
         scope_snapshot(
-            json!({"connected":self.connected,"selected":self.selected,"agents":entries,"session_selections":selections,"state_changes":changes}),
+            json!({"connected":self.connected,"selected":self.selected,"agents":entries,"session_selections":selections,"state_changes":changes,"active_windows":active_windows}),
             session,
         )
     }

@@ -407,10 +407,32 @@ pub fn picker_context(rex: &Rex, session: &str, window: &Value) -> Result<(f64, 
         if cwd.is_dir() { cwd } else { state::home() },
     ))
 }
-pub fn picker_layout(session: &str, client: &str, fzf: &Path, cwd: &Path) -> Result<Value> {
+pub fn picker_layout(
+    session: &str,
+    client: &str,
+    window: &str,
+    fzf: &Path,
+    cwd: &Path,
+) -> Result<Value> {
     Ok(
-        json!({"block":{"flavor":"com.superlogical.terminal.shell","label":LABEL,"options":{"shell":"none","cwd":cwd,"exit":{"on_completion":false},"command":[launcher::binary()?,"picker-ui","--session",session,"--client",client,"--fzf",fzf]}}}),
+        json!({"block":{"flavor":"com.superlogical.terminal.shell","label":LABEL,"options":{"shell":"none","cwd":cwd,"exit":{"on_completion":false},"command":[launcher::binary()?,"picker-ui","--session",session,"--client",client,"--window",window,"--fzf",fzf]}}}),
     )
+}
+/// Floating layers belong to one tab, so a picker left open on a tab the user switched
+/// away from is dismissed. Only a change counts: the first snapshot can predate the switch
+/// to the picker's own tab.
+pub fn left_picker_tab(
+    snapshot: &Value,
+    session: &str,
+    window: &str,
+    last_active: &mut Option<String>,
+) -> bool {
+    let Some(active) = snapshot["active_windows"][session].as_str() else {
+        return false;
+    };
+    let changed = last_active.as_deref().is_some_and(|last| last != active);
+    *last_active = Some(active.to_owned());
+    changed && active != window
 }
 pub fn ready_snapshot(client: &str, events: Option<&Receiver<Value>>) -> Result<Value> {
     let mut snapshot = control::request(client, json!({"command":"inspect"}))?;
@@ -480,7 +502,7 @@ pub fn open_picker(
         }
     }
     let (columns, lines, cwd) = picker_context(rex, session, window)?;
-    let created = rex.api("session.new_layer",Some(session),json!({"window_id":window["window_id"],"bounds":popup_bounds(array(&active["agents"]).len(),columns,lines),"focus":true,"layout":picker_layout(session,client,&fzf,&cwd)?}))?;
+    let created = rex.api("session.new_layer",Some(session),json!({"window_id":window["window_id"],"bounds":popup_bounds(array(&active["agents"]).len(),columns,lines),"focus":true,"layout":picker_layout(session,client,text(&window["window_id"]),&fzf,&cwd)?}))?;
     let mut registry = state::load_registry(client)?;
     registry["service_pid"] = active["pid"].clone();
     if !registry["pickers"].is_object() {
@@ -560,7 +582,13 @@ fn picker_layer(rex: &Rex, session: &str, client: &str, block: &str) -> Option<S
         })
         .map(|l| text(&l["layer_id"]).to_owned())
 }
-pub fn run_picker(rex: &Rex, session: &str, client: &str, fzf: Option<&Path>) -> Result<()> {
+pub fn run_picker(
+    rex: &Rex,
+    session: &str,
+    client: &str,
+    window: Option<&str>,
+    fzf: Option<&Path>,
+) -> Result<()> {
     ensure!(
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
         "The picker needs a terminal; use agentodon picker"
@@ -579,6 +607,10 @@ pub fn run_picker(rex: &Rex, session: &str, client: &str, fzf: Option<&Path>) ->
             directory: directory.path().into(),
         };
         let snapshot = ready_snapshot(client, Some(&events))?;
+        let mut last_active = None;
+        if let Some(window) = window {
+            left_picker_tab(&snapshot, session, window, &mut last_active);
+        }
         cache.initialize(snapshot.clone(), client, Some(session))?;
         let active = initial_view(&scope_snapshot(snapshot.clone(), Some(session)));
         let mut output = tempfile::tempfile()?;
@@ -630,8 +662,15 @@ pub fn run_picker(rex: &Rex, session: &str, client: &str, fzf: Option<&Path>) ->
                 break;
             }
             if let Ok(mut snapshot) = events.recv_timeout(Duration::from_millis(100)) {
+                let mut left = window
+                    .is_some_and(|w| left_picker_tab(&snapshot, session, w, &mut last_active));
                 for latest in events.try_iter() {
+                    left |= window
+                        .is_some_and(|w| left_picker_tab(&latest, session, w, &mut last_active));
                     snapshot = latest;
+                }
+                if left {
+                    return Ok(());
                 }
                 cache.update(&snapshot, false)?;
             }

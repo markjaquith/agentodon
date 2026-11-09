@@ -156,3 +156,37 @@ fn labels_cannot_inject_ansi_tabs_or_newlines() {
     assert!(!rows.contains("\x1b[31m"));
     assert_eq!(scope_snapshot(snapshot, Some("other"))["agents"], json!([]));
 }
+
+#[test]
+fn picker_is_dismissed_only_when_the_user_switches_to_another_tab() {
+    let active = |window: Option<&str>| json!({"active_windows":{"s":window,"other":"x"}});
+    let mut last = None;
+    // A stale first snapshot (taken before the switch to the picker's tab) is not a switch.
+    assert!(!picker::left_picker_tab(
+        &active(Some("a")),
+        "s",
+        "p",
+        &mut last
+    ));
+    assert!(!picker::left_picker_tab(
+        &active(Some("p")),
+        "s",
+        "p",
+        &mut last
+    ));
+    assert!(!picker::left_picker_tab(
+        &active(Some("p")),
+        "s",
+        "p",
+        &mut last
+    ));
+    // Missing or unrelated data never dismisses.
+    assert!(!picker::left_picker_tab(&active(None), "s", "p", &mut last));
+    assert!(!picker::left_picker_tab(&json!({}), "s", "p", &mut last));
+    assert!(picker::left_picker_tab(
+        &active(Some("b")),
+        "s",
+        "p",
+        &mut last
+    ));
+}

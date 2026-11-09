@@ -70,6 +70,9 @@ struct Args {
     picker_action: Option<String>,
     #[arg(long)]
     layer: Option<String>,
+    /// The tab a picker belongs to; switching away from it dismisses the picker.
+    #[arg(long)]
+    window: Option<String>,
     #[arg(long)]
     fzf: Option<PathBuf>,
     /// Sidebar ID (show/hide/toggle); omitted means the first configured sidebar.
@@ -225,6 +228,7 @@ fn run(args: Args) -> Result<Value> {
                 &rex,
                 require_session(session)?,
                 &client,
+                args.window.as_deref(),
                 args.fzf.as_deref(),
             )?;
             Ok(Value::Null)

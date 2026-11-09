@@ -30,9 +30,11 @@ fn matches_original_model_histories() {
                 }
                 method => panic!("Unknown fixture method {method}"),
             }
+            // active_windows postdates the Python fixtures; it is covered separately.
+            let mut snapshot = model.snapshot(None);
+            snapshot.as_object_mut().unwrap().remove("active_windows");
             assert_eq!(
-                model.snapshot(None),
-                step["snapshot"],
+                snapshot, step["snapshot"],
                 "case {case_index} step {step_index}: snapshot"
             );
             assert_eq!(
@@ -78,6 +80,18 @@ fn scoping_never_leaks_foreign_selection_or_recency() {
     assert_eq!(scoped["state_changes"], json!({"1":3}));
 }
 
+#[test]
+fn snapshot_reports_each_sessions_active_tab() {
+    let mut model = Model::new(Some("s"));
+    model.apply(&json!({"type":"session","view":{"session_id":"s","revision":1,"active_window_id":"w1","windows":[]}}));
+    model.apply(&json!({"type":"session","view":{"session_id":"t","revision":1,"active_window_id":"w2","windows":[]}}));
+    assert_eq!(
+        model.snapshot(Some("s"))["active_windows"],
+        json!({"s":"w1","t":"w2"})
+    );
+    model.apply(&json!({"type":"session","view":{"session_id":"s","revision":2,"active_window_id":"w3","windows":[]}}));
+    assert_eq!(model.snapshot(None)["active_windows"]["s"], "w3");
+}
 #[test]
 fn custom_sidebar_programs_never_become_agents_or_tab_title_sources() {
     let mut model = Model::new(Some("s"));
