@@ -648,6 +648,27 @@ assert(w.layers[1].layout.block_id=="work" and #w.layers[1].blocks==1)
 assert(active=="tab")
 ]====],
 	[====[
+-- The app autobalances a split it has just shown. A new bar is restored to its width on
+-- the view change itself, without waiting for the deferred maintenance pass.
+config.placement = "left"
+config.size = 0.2
+sidebar.register(config)
+show(true)
+local s = windows[1].layers[1].layout.split
+assert(s.before.block_id == "bar1" and math.abs(s.ratio - 0.2) < 0.000001)
+s.ratio = 0.5
+callbacks.session_view_changed()
+assert(math.abs(s.ratio - 0.2) < 0.000001, "autobalanced bar was not restored at once")
+assert(not saved["state.tmp"], "autobalance must not become the saved width")
+-- Once the bar has settled, a divider change is the user's and is kept.
+tick(); tick()
+s.ratio = 0.3
+callbacks.session_view_changed()
+assert(s.ratio == 0.3)
+tick()
+assert(saved["state.tmp"])
+]====],
+	[====[
 -- Showing or hiding bars must never visit background tabs: activating one marks the
 -- agent focused there as viewed, clearing its done state.
 windows[2] = {window_id = "background", focused_block_id = "agent", layers = {{

@@ -356,7 +356,37 @@ function module.register(config)
 			end
 		end
 	end
-	rex.on("session_view_changed", defer)
+	-- The app autobalances a split it has just shown, briefly widening a new bar to half
+	-- the tab. Undo that as soon as the view changes instead of after the deferred,
+	-- pointer-checked maintenance pass. Only bars still initializing are touched, so a
+	-- user's divider drag is never fought.
+	local function settle_new_bars()
+		for index, bar in ipairs(bars) do
+			for id in pairs(bar.initializing) do
+				local w = window_by_id(id)
+				local root = w and root_for(w, index)
+				local s = root and root.split
+				local target = split_ratio(bar, bar.width)
+				if
+					s
+					and valid_split(root, slot(w, bar), bar)
+					and math.abs(s.ratio - target) > 0.000001
+				then
+					assert(rex.session.resize_pane({
+						before_block_id = first(s.before),
+						after_block_id = first(s.after),
+						direction = bar.placement.direction,
+						ratio = target,
+					}))
+					log({ kind = "autobalance-undone", window = id, ratio = bar.width })
+				end
+			end
+		end
+	end
+	rex.on("session_view_changed", function()
+		settle_new_bars()
+		defer()
+	end)
 	rex.on("active_window_changed", defer)
 	-- `client` is the app's label, which survives app restarts; events name a live client ID.
 	local owner_labels = {}
