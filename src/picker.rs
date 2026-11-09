@@ -35,7 +35,17 @@ pub fn fzf_executable() -> Result<PathBuf> {
         Some("/opt/homebrew/bin/fzf".into()),
         Some("/usr/local/bin/fzf".into()),
     ];
-    if let Some(mise) = process::which("mise") {
+    // Rex runs actions with a minimal PATH, so look for mise where it is usually installed.
+    let mise = [
+        process::which("mise"),
+        Some("/opt/homebrew/bin/mise".into()),
+        Some("/usr/local/bin/mise".into()),
+        Some(state::home().join(".local/bin/mise")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| process::executable(p));
+    if let Some(mise) = mise {
         if let Ok(output) = process::output(
             Command::new(mise)
                 .arg("-C")
