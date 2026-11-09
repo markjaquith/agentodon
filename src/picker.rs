@@ -53,22 +53,64 @@ pub fn fzf_executable() -> Result<PathBuf> {
         .flatten()
         .find(|p| process::executable(p))
     {
-        let output = process::output(
-            Command::new(&candidate).arg("--version"),
-            Duration::from_secs(5),
-        )?;
-        let version: Vec<u32> = String::from_utf8_lossy(&output.stdout)
-            .split(|c: char| !c.is_ascii_digit())
-            .take(2)
-            .filter_map(|p| p.parse().ok())
-            .collect();
-        ensure!(
-            output.status.success() && version.len() == 2 && (version[0], version[1]) >= (0, 74),
-            "Agentodon picker requires fzf 0.74 or newer"
-        );
-        return Ok(candidate.canonicalize()?);
+        return checked_fzf(&candidate);
     }
     bail!("Install fzf 0.74+ (brew install fzf), or set AGENTODON_FZF")
+}
+fn checked_fzf(candidate: &Path) -> Result<PathBuf> {
+    let output = process::output(
+        Command::new(candidate).arg("--version"),
+        Duration::from_secs(5),
+    )?;
+    let version: Vec<u32> = String::from_utf8_lossy(&output.stdout)
+        .split('.')
+        .take(2)
+        .filter_map(|p| p.parse().ok())
+        .collect();
+    ensure!(
+        output.status.success() && version.len() == 2 && (version[0], version[1]) >= (0, 74),
+        "Agentodon picker requires fzf 0.74 or newer"
+    );
+    // Dispatchers such as mise select the tool by argv[0]. Canonicalizing their
+    // fzf symlink changes that name to mise, which then rejects fzf's arguments.
+    // Make the path cwd-independent without resolving its symlinks.
+    Ok(if candidate.is_absolute() {
+        candidate.to_owned()
+    } else {
+        env::current_dir()?.join(candidate)
+    })
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn fzf_dispatcher_symlink_keeps_its_tool_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let dispatcher = directory.path().join("dispatcher");
+        std::fs::write(
+            &dispatcher,
+            r#"#!/bin/sh
+case "${0##*/}:$1" in
+fzf:--version) printf '0.74.4 (test)\n' ;;
+fzf:--ansi) printf 'fzf dispatched\n' ;;
+*) printf 'dispatcher is not fzf\n' >&2; exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&dispatcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let shim = directory.path().join("fzf");
+        symlink(&dispatcher, &shim).unwrap();
+        let selected = checked_fzf(&shim).unwrap();
+        assert_eq!(selected, shim);
+        let result =
+            process::output(Command::new(selected).arg("--ansi"), Duration::from_secs(2)).unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"fzf dispatched\n");
+    }
 }
 pub fn rows(snapshot: &Value, view: &str, colors: &Palette) -> Result<String> {
     ensure!(VIEWS.contains(&view), "Unknown picker view");
