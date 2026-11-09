@@ -16,6 +16,7 @@ local windows = {
 	},
 }
 local active = "tab"
+local activations = {}
 local visibility
 local visibility_command
 local created = {}
@@ -192,18 +193,26 @@ rex = {
 			end
 			error("unknown anchor")
 		end,
+		-- Like Rex, focusing a block also makes its tab the active tab.
 		focus_block = function(options)
 			for _, w in ipairs(windows) do
 				for _, b in ipairs(w.layers[1].blocks) do
 					if b.block_id == options.block_id then
 						w.focused_block_id = b.block_id
+						if active ~= w.window_id then
+							active = w.window_id
+							activations[#activations + 1] = active
+						end
 					end
 				end
 			end
 			return true
 		end,
 		focus_window = function(options)
-			active = options.window_id
+			if active ~= options.window_id then
+				active = options.window_id
+				activations[#activations + 1] = active
+			end
 			return true
 		end,
 		close_window = function(options)
@@ -637,6 +646,29 @@ assert(w.layers[1].layout.split.after.block_id==status)
 show_bars({})
 assert(w.layers[1].layout.block_id=="work" and #w.layers[1].blocks==1)
 assert(active=="tab")
+]====],
+	[====[
+-- Showing or hiding bars must never visit background tabs: activating one marks the
+-- agent focused there as viewed, clearing its done state.
+windows[2] = {window_id = "background", focused_block_id = "agent", layers = {{
+	kind = "tiled",
+	layout = {split = {split_id = "bg", direction = "vertical", ratio = 0.5,
+		before = {block_id = "shell2"}, after = {block_id = "agent"}}},
+	blocks = {{block_id = "shell2", label = "shell"}, {block_id = "agent", label = "shell"}},
+}}}
+sidebar.register(config)
+show(true); tick()
+assert(#windows[1].layers[1].blocks == 2 and #windows[2].layers[1].blocks == 3)
+show(false); tick()
+show(true); tick()
+-- A bar focused in a background tab is hidden without visiting that tab.
+for _, b in ipairs(windows[2].layers[1].blocks) do
+	if b.label == "Custom" then windows[2].focused_block_id = b.block_id end
+end
+show(false); tick()
+assert(#activations == 0, "visited background tab " .. tostring(activations[1]))
+assert(active == "tab" and windows[1].focused_block_id == "work")
+assert(#windows[2].layers[1].blocks == 2)
 ]====],
 }
 local original_open, original_rename = io.open, os.rename

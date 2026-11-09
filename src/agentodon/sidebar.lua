@@ -143,7 +143,10 @@ function module.register(config)
 	end
 	local now, repairs = 0, 0
 	local last_focus = {}
-	local function normalize()
+	-- `active` is the tab the user is on. rex.session.focus_block also makes the block's
+	-- tab active, so focus is only ever restored there: visiting other tabs would flash
+	-- them and mark their focused agents as viewed.
+	local function normalize(active)
 		for _, initial in ipairs(view().windows or {}) do
 			local w = window_by_id(initial.window_id)
 			if w then
@@ -200,7 +203,13 @@ function module.register(config)
 									)
 								)
 							end
-							if focus then
+							local after = window_by_id(w.window_id)
+							if
+								focus
+								and w.window_id == active
+								and after
+								and after.focused_block_id ~= focus
+							then
 								assert(rex.session.focus_block({ block_id = focus }))
 							end
 							log({
@@ -279,7 +288,7 @@ function module.register(config)
 				for _, id in ipairs(ids) do
 					assert(rex.call("block.close", { session_id = rex.session_id, block_id = id }))
 				end
-				if hidden_focus then
+				if hidden_focus and w.window_id == active then
 					local target = work_ids[1]
 					for _, id in ipairs(work_ids) do
 						if id == last_focus[w.window_id] then
@@ -312,7 +321,7 @@ function module.register(config)
 				end
 			end
 		end
-		normalize()
+		normalize(active)
 		if active and window_by_id(active) and view().active_window_id ~= active then
 			assert(rex.session.focus_window({ window_id = active }))
 		end
