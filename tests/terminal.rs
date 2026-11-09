@@ -321,3 +321,32 @@ fn fzf_real_pty_supports_filter_editing_view_switching_and_cancellation() {
     pty.send(b"\x1b");
     pty.finish(&mut process);
 }
+#[test]
+fn sidebar_exits_when_its_terminal_closes() {
+    let sandbox = Sandbox::new();
+    let _service = sandbox.start();
+    let mut pty = Pty::new();
+    let mut process =
+        pty.spawn(
+            sandbox
+                .command("ui")
+                .args(["--session", "s", "--client", &sandbox.client]),
+        );
+    pty.until("Task");
+    pty.settle();
+    let target = process.target();
+    // When Rex closes a pane its session leader (login) exits, which revokes the terminal.
+    // Reads then fail immediately, and crossterm retries them forever.
+    process.child.kill().unwrap();
+    process.child.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    // SAFETY: kill with signal 0 only probes the test-owned UI child.
+    while unsafe { libc::kill(target, 0) } == 0 {
+        if Instant::now() >= deadline {
+            // SAFETY: target is the test-owned UI child; don't leave it spinning.
+            unsafe { libc::kill(target, libc::SIGKILL) };
+            panic!("Sidebar outlived its closed terminal");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}

@@ -18,8 +18,12 @@ use std::{
     collections::BTreeMap,
     io::{self, IsTerminal, Write},
     path::Path,
-    sync::atomic::Ordering,
-    time::Duration,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -330,6 +334,31 @@ fn help_bindings(rex: &Rex, client: &str, sidebar: &str) -> Vec<String> {
         })
         .collect()
 }
+/// crossterm 0.29 retries a failing terminal read forever. When Rex closes a pane, its
+/// session leader exits and macOS revokes the terminal: reads return EOF, poll reports
+/// nothing, and the main thread spins without seeing signals. This watchdog ends the
+/// process for it, after a grace period for a stop signal the main loop should handle.
+fn watch_terminal(stopped: Arc<AtomicBool>) {
+    thread::spawn(move || {
+        let mut stopping = None;
+        loop {
+            // SAFETY: isatty only inspects the descriptor; a revoked terminal reports false.
+            if unsafe { libc::isatty(0) } == 0 {
+                break;
+            }
+            if stopped.load(Ordering::Acquire) {
+                let since = *stopping.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_secs(1) {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+        // SAFETY: the terminal is gone or the main thread is stuck; skip destructors that
+        // would write to it and end the process.
+        unsafe { libc::_exit(0) }
+    });
+}
 pub fn run(rex: &Rex, session: &str, client: &str) -> Result<()> {
     run_titled(rex, session, client, "Agents")
 }
@@ -345,6 +374,7 @@ pub fn run_sidebar(
 ) -> Result<()> {
     let signals = Signals::new()?;
     let _terminal = TerminalGuard::enter_titled(title)?;
+    watch_terminal(signals.stopped.clone());
     let (send, receive) = crossbeam_channel::unbounded();
     let _stream = Subscription::start(client, send)?;
     let colors = palette();
