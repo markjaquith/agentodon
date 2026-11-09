@@ -6,6 +6,7 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::process::CommandExt,
     },
+    path::Path,
     process::{Child, Command},
     thread,
     time::{Duration, Instant},
@@ -60,13 +61,19 @@ impl Pty {
             }
         }
     }
-    #[allow(clippy::useless_conversion)] // ioctl request types differ on macOS and Linux.
     fn spawn(&self, command: &mut Command) -> Running {
+        self.spawn_with_shell(command, Path::new("sh"))
+    }
+    #[allow(clippy::useless_conversion)] // ioctl request types differ on macOS and Linux.
+    fn spawn_with_shell(&self, command: &mut Command, shell: &Path) -> Running {
         // Keep the controlling session alive until the parent checks restored termios;
         // macOS revokes a session's slave PTY when its session leader exits.
         let pid_file = tempfile::NamedTempFile::new().unwrap();
-        let mut wrapper = Command::new("sh");
-        wrapper.args(["-c", "\"$@\" <&0 & pid=$!; printf '%s' \"$pid\" > \"$AD_CHILD_PID_FILE\"; wait \"$pid\"; status=$?; printf '\\nAD_TEST_EXIT:%s\\n' \"$status\"; read -r acknowledgement; exit \"$status\"", "sh"]).arg(command.get_program()).args(command.get_args());
+        let mut wrapper = Command::new(shell);
+        // POSIX shells may redirect an asynchronous command's fd 0 to /dev/null
+        // before evaluating its redirections. Save the PTY in a separate fd in
+        // the parent shell, then restore that fd explicitly in the child.
+        wrapper.args(["-c", "exec 3<&0; \"$@\" <&3 3<&- & pid=$!; exec 3<&-; printf '%s' \"$pid\" > \"$AD_CHILD_PID_FILE\"; wait \"$pid\"; status=$?; printf '\\nAD_TEST_EXIT:%s\\n' \"$status\"; read -r acknowledgement; exit \"$status\"", "sh"]).arg(command.get_program()).args(command.get_args());
         for (key, value) in command.get_envs() {
             if let Some(value) = value {
                 wrapper.env(key, value);
@@ -179,6 +186,24 @@ impl Pty {
             );
             thread::sleep(Duration::from_millis(10));
         }
+    }
+}
+
+#[test]
+fn pty_background_child_keeps_all_standard_streams_on_the_terminal() {
+    for shell in ["sh", "dash"]
+        .into_iter()
+        .filter_map(agentodon::process::which)
+    {
+        let mut pty = Pty::new();
+        let mut command = Command::new(&shell);
+        command.args([
+            "-c",
+            "test -t 0 && test -t 1 && test -t 2 && printf 'TTY_READY\\n'",
+        ]);
+        let mut process = pty.spawn_with_shell(&mut command, &shell);
+        pty.until("TTY_READY");
+        pty.finish(&mut process);
     }
 }
 struct Running {
