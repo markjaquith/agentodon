@@ -373,7 +373,7 @@ fn failed_config_validation_rolls_back_without_touching_custom_settings() {
 }
 #[test]
 fn picker_floating_layout_is_registered_and_reused_without_sidebar_attachment() {
-    if agentodon::picker::fzf_executable().is_err() {
+    if agentodon::picker::discover_fzf().is_err() {
         eprintln!("Skipping picker integration test: install fzf 0.74+");
         return;
     }

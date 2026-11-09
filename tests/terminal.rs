@@ -285,7 +285,7 @@ fn sidebar_sigterm_restores_terminal() {
 }
 #[test]
 fn fzf_real_pty_supports_filter_editing_view_switching_and_cancellation() {
-    let Ok(fzf) = agentodon::picker::fzf_executable() else {
+    let Ok(fzf) = agentodon::picker::discover_fzf() else {
         eprintln!("Skipping fzf PTY test: fzf 0.74+ is not installed");
         return;
     };

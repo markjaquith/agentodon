@@ -28,13 +28,53 @@ pub const VIEWS: [&str; 3] = ["attention", "working", "all"];
 fn picker_label(value: &Value) -> bool {
     matches!(text(value), "Agents" | "Agentodon picker")
 }
+/// Resolves fzf, reusing the last discovered path because discovery can cost hundreds of
+/// milliseconds on every picker launch.
 pub fn fzf_executable() -> Result<PathBuf> {
-    let mut candidates = vec![
-        env::var_os("AGENTODON_FZF").map(PathBuf::from),
+    if let Some(path) = env::var_os("AGENTODON_FZF") {
+        return checked_fzf(Path::new(&path));
+    }
+    cached_fzf(&state::root()?.join("fzf-path"), discover_fzf)
+}
+fn cached_fzf(cache: &Path, discover: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
+    if let Ok(cached) = std::fs::read_to_string(cache) {
+        let cached = PathBuf::from(cached.trim());
+        if cached.is_absolute() && process::executable(&cached) {
+            return Ok(cached);
+        }
+    }
+    let found = discover()?;
+    let _ = state::atomic_write(cache, found.as_os_str().as_encoded_bytes(), 0o600);
+    Ok(found)
+}
+/// Finds and version-checks fzf without consulting or updating the cache.
+pub fn discover_fzf() -> Result<PathBuf> {
+    // A mise shim re-dispatches through mise on every launch, so prefer the real binary.
+    let mut shim = None;
+    for candidate in [
         process::which("fzf"),
         Some("/opt/homebrew/bin/fzf".into()),
         Some("/usr/local/bin/fzf".into()),
-    ];
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|p| process::executable(p))
+    {
+        if mise_shim(&candidate) {
+            shim.get_or_insert(candidate);
+        } else {
+            return checked_fzf(&candidate);
+        }
+    }
+    if let Some(candidate) = mise_fzf().or(shim) {
+        return checked_fzf(&candidate);
+    }
+    bail!("Install fzf 0.74+ (brew install fzf), or set AGENTODON_FZF")
+}
+fn mise_shim(path: &Path) -> bool {
+    std::fs::read_link(path).is_ok_and(|target| target.file_name() == Some("mise".as_ref()))
+}
+fn mise_fzf() -> Option<PathBuf> {
     // Rex runs actions with a minimal PATH, so look for mise where it is usually installed.
     let mise = [
         process::which("mise"),
@@ -44,28 +84,17 @@ pub fn fzf_executable() -> Result<PathBuf> {
     ]
     .into_iter()
     .flatten()
-    .find(|p| process::executable(p));
-    if let Some(mise) = mise {
-        if let Ok(output) = process::output(
-            Command::new(mise)
-                .arg("-C")
-                .arg(state::home())
-                .args(["which", "fzf"]),
-            Duration::from_secs(10),
-        ) {
-            if output.status.success() {
-                candidates.push(Some(String::from_utf8_lossy(&output.stdout).trim().into()));
-            }
-        }
-    }
-    if let Some(candidate) = candidates
-        .into_iter()
-        .flatten()
-        .find(|p| process::executable(p))
-    {
-        return checked_fzf(&candidate);
-    }
-    bail!("Install fzf 0.74+ (brew install fzf), or set AGENTODON_FZF")
+    .find(|p| process::executable(p))?;
+    let output = process::output(
+        Command::new(mise)
+            .arg("-C")
+            .arg(state::home())
+            .args(["which", "fzf"]),
+        Duration::from_secs(10),
+    )
+    .ok()?;
+    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    (output.status.success() && process::executable(&path)).then_some(path)
 }
 fn checked_fzf(candidate: &Path) -> Result<PathBuf> {
     let output = process::output(
@@ -454,11 +483,10 @@ pub fn open_picker(
     let created = rex.api("session.new_layer",Some(session),json!({"window_id":window["window_id"],"bounds":popup_bounds(array(&active["agents"]).len(),columns,lines),"focus":true,"layout":picker_layout(session,client,&fzf,&cwd)?}))?;
     let mut registry = state::load_registry(client)?;
     registry["service_pid"] = active["pid"].clone();
-    let placed = rex.api("session.view", Some(session), json!({}))?;
     if !registry["pickers"].is_object() {
         registry["pickers"] = json!({});
     }
-    registry["pickers"][text(&created["layer_id"])] = json!({"session_id":session,"block_id":created["block_ids"][0],"revision":placed["revision"]});
+    registry["pickers"][text(&created["layer_id"])] = json!({"session_id":session,"block_id":created["block_ids"][0],"revision":created["revision"]});
     state::save_registry(client, &registry)?;
     Ok(json!({"layer_id":created["layer_id"],"block_id":created["block_ids"][0]}))
 }
@@ -508,14 +536,20 @@ pub fn finish_picker(
     }
     Ok(Value::Null)
 }
-pub fn run_picker(rex: &Rex, session: &str, client: &str, fzf: Option<&Path>) -> Result<()> {
-    ensure!(
-        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
-        "The picker needs a terminal; use agentodon picker"
-    );
-    let block = env::var("REX_BLOCK").unwrap_or_default();
-    let view = rex.api("session.view", Some(session), json!({}))?;
-    let layer = array(&view["windows"])
+/// Prefers the registry entry written when the picker opened, avoiding a Rex call.
+fn picker_layer(rex: &Rex, session: &str, client: &str, block: &str) -> Option<String> {
+    let registry = state::load_registry(client).ok()?;
+    let registered = registry["pickers"].as_object().and_then(|pickers| {
+        pickers
+            .iter()
+            .find(|(_, p)| p["session_id"] == session && p["block_id"] == block)
+            .map(|(layer, _)| layer.clone())
+    });
+    if registered.is_some() {
+        return registered;
+    }
+    let view = rex.api("session.view", Some(session), json!({})).ok()?;
+    array(&view["windows"])
         .iter()
         .flat_map(|w| array(&w["layers"]))
         .find(|l| {
@@ -525,7 +559,13 @@ pub fn run_picker(rex: &Rex, session: &str, client: &str, fzf: Option<&Path>) ->
                     .any(|b| b["block_id"] == block && picker_label(&b["label"]))
         })
         .map(|l| text(&l["layer_id"]).to_owned())
-        .context("The picker terminal is no longer in its floating layer")?;
+}
+pub fn run_picker(rex: &Rex, session: &str, client: &str, fzf: Option<&Path>) -> Result<()> {
+    ensure!(
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+        "The picker needs a terminal; use agentodon picker"
+    );
+    let block = env::var("REX_BLOCK").unwrap_or_default();
     let signals = Signals::new()?;
     let mut child: Option<Child> = None;
     let mut selected = None;
@@ -601,6 +641,11 @@ pub fn run_picker(rex: &Rex, session: &str, client: &str, fzf: Option<&Path>) ->
     if let Some(child) = &mut child {
         process::terminate(child);
     }
+    // Resolved only after fzf exits so the lookup does not delay the picker appearing.
+    let Some(layer) = picker_layer(rex, session, client, &block) else {
+        result?;
+        bail!("The picker terminal is no longer in its floating layer");
+    };
     let mut args: Vec<String> = [
         "picker-finish",
         "--session",
@@ -649,5 +694,37 @@ esac
             process::output(Command::new(selected).arg("--ansi"), Duration::from_secs(2)).unwrap();
         assert!(result.status.success());
         assert_eq!(result.stdout, b"fzf dispatched\n");
+    }
+
+    #[test]
+    fn fzf_path_is_cached_until_it_disappears() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = directory.path().join("fzf-path");
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        for path in [&first, &second] {
+            std::fs::write(path, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(cached_fzf(&cache, || Ok(first.clone())).unwrap(), first);
+        let reused = cached_fzf(&cache, || panic!("cache was not used")).unwrap();
+        assert_eq!(reused, first);
+        std::fs::remove_file(&first).unwrap();
+        assert_eq!(cached_fzf(&cache, || Ok(second.clone())).unwrap(), second);
+        assert_eq!(
+            std::fs::read_to_string(&cache).unwrap(),
+            second.to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn mise_shims_are_recognized_by_their_dispatcher() {
+        let directory = tempfile::tempdir().unwrap();
+        let mise = directory.path().join("mise");
+        std::fs::write(&mise, "").unwrap();
+        let shim = directory.path().join("fzf");
+        symlink(&mise, &shim).unwrap();
+        assert!(mise_shim(&shim));
+        assert!(!mise_shim(&mise));
     }
 }

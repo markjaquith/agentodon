@@ -55,7 +55,7 @@ api)
  case "$method" in
  session.view)
   if [ -f "$AD_LAYOUT_STARTED" ]; then cat "$AD_SIDEBAR_VIEW"; else cat "$AD_VIEW"; fi ;;
- session.new_layer) printf '%s\n' '{"layer_id":"popup","block_ids":["picker"]}' ;;
+ session.new_layer) printf '%s\n' '{"layer_id":"popup","block_ids":["picker"],"revision":2}' ;;
  *) printf '{}\n' ;;
  esac ;;
 block)
