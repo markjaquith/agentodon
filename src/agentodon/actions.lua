@@ -150,7 +150,9 @@ local function choose(ctx)
 	for _, layer in ipairs(window.layers or {}) do
 		for _, b in ipairs(layer.blocks or {}) do
 			if layer.kind == "floating" and picker_labels[b.label] then
-				assert(rex.call("session.raise_layer", { session_id = sid, layer_id = layer.layer_id }))
+				assert(
+					rex.call("session.raise_layer", { session_id = sid, layer_id = layer.layer_id })
+				)
 				assert(rex.session.focus_block({ session_id = sid, block_id = b.block_id }))
 				return { layer_id = layer.layer_id, block_id = b.block_id, existing = true }
 			end
@@ -175,17 +177,19 @@ local function choose(ctx)
 	end
 	local columns, rows, cwd = 100, 30, os.getenv("HOME")
 	if anchor then
-		local size = assert(rex.block.call(terminal, "size", { session_id = sid, block_id = anchor }))
+		local size =
+			assert(rex.block.call(terminal, "size", { session_id = sid, block_id = anchor }))
 		local rect = layout_rect(tiled.layout, anchor) or { 0, 0, 1, 1 }
 		columns = size.columns / math.max(rect[3], 0.01)
 		rows = size.rows / math.max(rect[4], 0.01)
-		local process = rex.block.call(
-			terminal,
-			"process",
-			{ session_id = sid, block_id = focused or anchor }
-		)
+		local process =
+			rex.block.call(terminal, "process", { session_id = sid, block_id = focused or anchor })
 		local foreground = process and process.foreground and process.foreground.cwd
-		if type(foreground) == "string" and foreground ~= "" and os.rename(foreground, foreground) then
+		if
+			type(foreground) == "string"
+			and foreground ~= ""
+			and os.rename(foreground, foreground)
+		then
 			cwd = foreground
 		end
 	end

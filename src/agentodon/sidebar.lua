@@ -359,7 +359,8 @@ function module.register(config)
 			return false
 		end
 		if owner_labels[owner] == nil then
-			local resolved = rex.call("target.resolve", { kinds = { "client" }, queries = { owner } })
+			local resolved =
+				rex.call("target.resolve", { kinds = { "client" }, queries = { owner } })
 			local match = type(resolved) == "table" and resolved.results and resolved.results[1]
 			owner_labels[owner] = match
 					and match.status == "resolved"
