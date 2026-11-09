@@ -85,6 +85,69 @@ module.setup({keys = {picker = false}})
 assert(bindings["cmd+o"] == nil and bindings["cmd+shift+o"] == nil)
 ]====],
 	[====[
+-- With a known state directory and cached fzf, the picker opens in-process.
+local fast = assert(loadfile(arg[1]))({module = true, binary = "/configured/agentodon", state = "/state"})
+fast.setup()
+io.open = function(path)
+	assert(path == "/state/fzf-path")
+	return {read = function() return "/bin/fzf\n" end, close = function() end}
+end
+os.rename = function(from, to) return from == to end
+rex.exec = function() error("the fast path must not launch a process") end
+local created
+rex.call = function(method, args)
+	if method == "target.resolve" then
+		assert(args.queries[1] == "")
+		return {results = {{status = "resolved", target = {kind = "client", client_id = "client:app", label = "Mac"}}}}
+	end
+	assert(method == "session.new_layer")
+	created = args
+	return {layer_id = "popup", block_ids = {"picker"}}
+end
+rex.session = {view = function(args)
+	assert(args.session_id == "session")
+	return {active_window_id = "w2", windows = {
+		{window_id = "w1", layers = {{kind = "tiled", blocks = {{block_id = "other", creator_name = "com.superlogical.terminal"}}}}},
+		{window_id = "w2", focused_block_id = "pane", layers = {{kind = "tiled",
+			layout = {split = {before = {block_id = "bar", rect = {0, 0, 0.2, 1}}, after = {block_id = "pane", rect = {0.2, 0, 0.8, 1}}}},
+			blocks = {
+				{block_id = "bar", label = "Agents", creator_name = "com.superlogical.terminal"},
+				{block_id = "pane", label = "shell", creator_name = "com.superlogical.terminal"},
+			}}}},
+	}}
+end}
+rex.block = {call = function(creator, method, args)
+	assert(creator == "com.superlogical.terminal" and args.block_id == "pane")
+	if method == "size" then return {columns = 160, rows = 40} end
+	assert(method == "process")
+	return {foreground = {cwd = "/work"}}
+end}
+assert(actions.agents_choose.run({session_id = "session", client_id = "client:live", block_id = "pane"}).layer_id == "popup")
+assert(created.window_id == "w2" and created.focus == true)
+local command = created.layout.block.options.command
+assert(table.concat(command, " ") == "/configured/agentodon picker-ui --session session --client Mac --window w2 --fzf /bin/fzf")
+assert(created.layout.block.options.cwd == "/work")
+-- Two work terminals (the sidebar is excluded) in a 200x40 window.
+local bounds = created.bounds
+assert(math.abs(bounds[3] - 60 / 200) < 1e-9 and math.abs(bounds[4] - 11 / 40) < 1e-9)
+-- An open picker is raised instead of duplicated.
+local base = rex.session.view
+rex.session.view = function(args)
+	local view = base(args)
+	table.insert(view.windows[2].layers, {kind = "floating", layer_id = "open", blocks = {{block_id = "existing", label = "Agents"}}})
+	return view
+end
+local raised, focused
+rex.call = function(method, args)
+	assert(method == "session.raise_layer")
+	raised = args.layer_id
+	return {}
+end
+rex.session.focus_block = function(args) focused = args.block_id; return {} end
+assert(actions.agents_choose.run({session_id = "session", client_id = "client:live", block_id = "pane"}).existing)
+assert(raised == "open" and focused == "existing")
+]====],
+	[====[
 module.setup()
 rex.bind("cmd+b", "another_action")
 module.setup({keys = {toggle = "cmd+shift+b"}})

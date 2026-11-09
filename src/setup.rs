@@ -161,9 +161,10 @@ pub fn configure(config_dir: Option<&Path>, remove: bool, reload: bool) -> Resul
         String::new()
     } else {
         format!(
-            "{HEADER}return assert(loadfile({}))({{module = true, binary = {}}})\n",
+            "{HEADER}return assert(loadfile({}))({{module = true, binary = {}, state = {}}})\n",
             lua_quote(&assets::directory()?.join("actions.lua").to_string_lossy()),
-            lua_quote(&launcher::binary()?.to_string_lossy())
+            lua_quote(&launcher::binary()?.to_string_lossy()),
+            lua_quote(&crate::state::root()?.to_string_lossy())
         )
     };
     let changed = updated != original.as_deref().unwrap_or("")

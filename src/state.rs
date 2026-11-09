@@ -66,6 +66,17 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
+/// Like atomic_write, but skips fsync: for scratch files that need atomic replacement
+/// for concurrent readers, not durability.
+pub fn replace_file(path: &Path, data: &[u8], mode: u32) -> Result<()> {
+    let parent = path.parent().context("File needs a parent directory")?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.as_file()
+        .set_permissions(fs::Permissions::from_mode(mode))?;
+    file.write_all(data)?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
 pub fn write_json(path: &Path, value: &Value) -> Result<()> {
     atomic_write(
         path,

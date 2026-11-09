@@ -198,7 +198,9 @@ impl Cache {
         Lock::acquire(&self.directory.join("lock"))
     }
     fn write(&self, name: &str, value: &str) -> Result<()> {
-        state::atomic_write(&self.directory.join(name), value.as_bytes(), 0o600)
+        // A per-picker temporary cache: fzf's actions read it concurrently, but it never
+        // needs to survive a crash.
+        state::replace_file(&self.directory.join(name), value.as_bytes(), 0o600)
     }
     pub fn read(&self, name: &str) -> Result<Value> {
         state::read_json(&self.directory.join(name))
@@ -558,6 +560,54 @@ pub fn finish_picker(
     }
     Ok(Value::Null)
 }
+/// Records this picker's layer, which the Lua launcher cannot know in advance, and
+/// corrects its provisional height now that the agent count is known.
+fn register_picker(
+    rex: &Rex,
+    session: &str,
+    client: &str,
+    block: &str,
+    agents: usize,
+) -> Result<()> {
+    let view = rex.api("session.view", Some(session), json!({}))?;
+    let layer = array(&view["windows"])
+        .iter()
+        .flat_map(|w| array(&w["layers"]))
+        .find(|l| {
+            l["kind"] == "floating" && array(&l["blocks"]).iter().any(|b| b["block_id"] == block)
+        })
+        .context("The picker terminal is no longer in its floating layer")?;
+    let layer_id = text(&layer["layer_id"]);
+    {
+        let _lock = state::lifecycle_lock(client)?;
+        let mut registry = state::load_registry(client)?;
+        if !registry["pickers"].is_object() {
+            registry["pickers"] = json!({});
+        }
+        registry["pickers"][layer_id] =
+            json!({"session_id":session,"block_id":block,"revision":view["revision"]});
+        state::save_registry(client, &registry)?;
+    }
+    let bounds: Vec<f64> = array(&layer["bounds"])
+        .iter()
+        .filter_map(Value::as_f64)
+        .collect();
+    if let ([_, _, width, height], Ok((columns, rows))) =
+        (bounds.as_slice(), crossterm::terminal::size())
+    {
+        let columns = f64::from(columns) / width.max(0.01);
+        let rows = f64::from(rows) / height.max(0.01);
+        let desired = popup_bounds(agents, columns, rows);
+        if ((desired[3] - height) * rows).abs() >= 1.0 {
+            rex.api(
+                "session.resize_layer",
+                Some(session),
+                json!({"layer_id":layer_id,"bounds":desired}),
+            )?;
+        }
+    }
+    Ok(())
+}
 /// Prefers the registry entry written when the picker opened, avoiding a Rex call.
 fn picker_layer(rex: &Rex, session: &str, client: &str, block: &str) -> Option<String> {
     let registry = state::load_registry(client).ok()?;
@@ -606,7 +656,17 @@ pub fn run_picker(
         let cache = Cache {
             directory: directory.path().into(),
         };
-        let snapshot = ready_snapshot(client, Some(&events))?;
+        // The Lua launcher opens the popup without starting the service.
+        let snapshot = match ready_snapshot(client, Some(&events)) {
+            Err(_) if launcher::inspect(client).is_none() => {
+                {
+                    let _lock = state::lifecycle_lock(client)?;
+                    launcher::boot_service(session, client)?;
+                }
+                ready_snapshot(client, Some(&events))?
+            }
+            result => result?,
+        };
         let mut last_active = None;
         if let Some(window) = window {
             left_picker_tab(&snapshot, session, window, &mut last_active);
@@ -636,6 +696,9 @@ pub fn run_picker(
             command.env_remove(key);
         }
         child = Some(command.spawn()?);
+        // fzf is already on screen; finish bookkeeping before handling its exit.
+        let agents = array(&scope_snapshot(snapshot.clone(), Some(session))["agents"]).len();
+        register_picker(rex, session, client, &block, agents)?;
         loop {
             if signals.stopped.load(Ordering::Acquire) {
                 return Ok(());

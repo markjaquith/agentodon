@@ -85,14 +85,15 @@ impl Server {
         }
         let listener = UnixListener::bind(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        listener.set_nonblocking(true)?;
         let stopped = Arc::new(AtomicBool::new(false));
         let published = Arc::new(Mutex::new(Published::default()));
         let stop = stopped.clone();
         let state = published.clone();
+        // Accept blocks so every request is served at once; Drop wakes it to stop.
         let thread = thread::spawn(move || {
-            while !stop.load(Ordering::Acquire) {
+            loop {
                 match listener.accept() {
+                    Ok(_) if stop.load(Ordering::Acquire) => break,
                     Ok((stream, _)) => {
                         let commands = commands.clone();
                         let stop = stop.clone();
@@ -101,9 +102,7 @@ impl Server {
                             let _ = handle(stream, commands, stop, state);
                         });
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(20))
-                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(_) => break,
                 }
             }
@@ -167,7 +166,11 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            // Wake the blocking accept. If the socket can't be reached, don't wait on a
+            // listener that may never return; the thread ends with the process.
+            if UnixStream::connect(&self.path).is_ok() {
+                let _ = thread.join();
+            }
         }
         let _ = std::fs::remove_file(&self.path);
     }

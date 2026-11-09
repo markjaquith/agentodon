@@ -60,6 +60,165 @@ local function queued(command)
 		return assert(rex.json.decode(result.stdout))
 	end
 end
+-- Opening the picker in-process avoids a chain of process launches and Rex CLI round
+-- trips. picker-ui then boots the service if needed, registers its layer, and corrects
+-- the provisional height once it knows the agent count. Without a known state directory
+-- or fzf path this falls back to the Rust launcher, which also resolves fzf.
+local terminal = "com.superlogical.terminal"
+local picker_labels = { ["Agents"] = true, ["Agentodon picker"] = true }
+local sidebar_labels =
+	{ ["Sidebar"] = true, ["Sidebar slot"] = true, ["Agents sidebar"] = true, ["Agents"] = true }
+-- The app's stable identity (see transport::Rex::client). An empty query names the app
+-- running this script, even when another client, such as `rex do`, invoked the action.
+local app
+local function app_key()
+	if not app then
+		local resolved = rex.call("target.resolve", { kinds = { "client" }, queries = { "" } })
+		local match = type(resolved) == "table" and resolved.results and resolved.results[1]
+		local target = match and match.status == "resolved" and match.target
+		if target then
+			app = (type(target.label) == "string" and target.label ~= "") and target.label
+				or target.client_id
+		end
+	end
+	return app
+end
+local function cached_fzf()
+	if not config.state then
+		return nil
+	end
+	local file = io.open(config.state .. "/fzf-path", "r")
+	if not file then
+		return nil
+	end
+	local path = file:read("*a"):match("^%s*(.-)%s*$")
+	file:close()
+	return path:sub(1, 1) == "/" and os.rename(path, path) and path or nil
+end
+local function layout_rect(node, block_id)
+	if not node then
+		return nil
+	end
+	if node.block_id == block_id then
+		return node.rect or { 0, 0, 1, 1 }
+	end
+	if node.split then
+		return layout_rect(node.split.before, block_id) or layout_rect(node.split.after, block_id)
+	end
+end
+-- Mirrors picker::popup_bounds.
+local function popup_bounds(count, columns, rows)
+	local width = math.min(0.94, 60 / math.max(columns, 1))
+	local height = math.min(0.92, math.max(count + 9, 10) / math.max(rows, 1))
+	return { (1 - width) / 2, (1 - height) / 2, width, height }
+end
+local function choose(ctx)
+	local fzf = ctx.session_id and cached_fzf()
+	local client = fzf and app_key()
+	if not client then
+		return queued("queue-picker")(ctx)
+	end
+	local sid = ctx.session_id
+	local view = assert(rex.session.view({ session_id = sid }))
+	local window, terminals = nil, 0
+	for _, w in ipairs(view.windows or {}) do
+		for _, layer in ipairs(w.layers or {}) do
+			for _, b in ipairs(layer.blocks or {}) do
+				if ctx.block_id and b.block_id == ctx.block_id then
+					window = w
+				end
+				local label = b.label or ""
+				if
+					layer.kind ~= "floating"
+					and b.creator_name == terminal
+					and not sidebar_labels[label]
+					and label:sub(1, 18) ~= "Agentodon sidebar:"
+				then
+					terminals = terminals + 1
+				end
+			end
+		end
+	end
+	if not window then
+		for _, w in ipairs(view.windows or {}) do
+			if w.window_id == view.active_window_id then
+				window = w
+			end
+		end
+	end
+	assert(window, "The picker target tab no longer exists")
+	for _, layer in ipairs(window.layers or {}) do
+		for _, b in ipairs(layer.blocks or {}) do
+			if layer.kind == "floating" and picker_labels[b.label] then
+				assert(rex.call("session.raise_layer", { session_id = sid, layer_id = layer.layer_id }))
+				assert(rex.session.focus_block({ session_id = sid, block_id = b.block_id }))
+				return { layer_id = layer.layer_id, block_id = b.block_id, existing = true }
+			end
+		end
+	end
+	local tiled = (window.layers or {})[1] or {}
+	local anchor, focused
+	for _, b in ipairs(tiled.blocks or {}) do
+		if b.creator_name == terminal then
+			anchor = anchor or b.block_id
+			if b.block_id == window.focused_block_id then
+				anchor = b.block_id
+			end
+		end
+	end
+	for _, layer in ipairs(window.layers or {}) do
+		for _, b in ipairs(layer.blocks or {}) do
+			if b.block_id == window.focused_block_id and b.creator_name == terminal then
+				focused = b.block_id
+			end
+		end
+	end
+	local columns, rows, cwd = 100, 30, os.getenv("HOME")
+	if anchor then
+		local size = assert(rex.block.call(terminal, "size", { session_id = sid, block_id = anchor }))
+		local rect = layout_rect(tiled.layout, anchor) or { 0, 0, 1, 1 }
+		columns = size.columns / math.max(rect[3], 0.01)
+		rows = size.rows / math.max(rect[4], 0.01)
+		local process = rex.block.call(
+			terminal,
+			"process",
+			{ session_id = sid, block_id = focused or anchor }
+		)
+		local foreground = process and process.foreground and process.foreground.cwd
+		if type(foreground) == "string" and foreground ~= "" and os.rename(foreground, foreground) then
+			cwd = foreground
+		end
+	end
+	return assert(rex.call("session.new_layer", {
+		session_id = sid,
+		window_id = window.window_id,
+		bounds = popup_bounds(terminals, columns, rows),
+		focus = true,
+		layout = {
+			block = {
+				flavor = "com.superlogical.terminal.shell",
+				label = "Agents",
+				options = {
+					shell = "none",
+					cwd = cwd,
+					exit = { on_completion = false },
+					command = {
+						binary,
+						"picker-ui",
+						"--session",
+						sid,
+						"--client",
+						client,
+						"--window",
+						window.window_id,
+						"--fzf",
+						fzf,
+					},
+				},
+			},
+		},
+	}))
+end
 local function register_actions()
 	rex.action({
 		name = "agents_next",
@@ -83,7 +242,7 @@ local function register_actions()
 		name = "agents_choose",
 		title = "Choose Agent",
 		category = "Agents",
-		run = queued("queue-picker"),
+		run = choose,
 	})
 end
 
