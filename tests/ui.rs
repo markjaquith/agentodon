@@ -71,7 +71,7 @@ fn render_has_matching_colors_titles_and_mouse_targets() {
             bindings: &[],
         },
     );
-    assert!(frame.contains(" ○ ") && frame.contains("▜") && frame.contains("▟"));
+    assert!(frame.contains(" ○ ") && frame.contains("┐") && frame.contains("┘"));
 }
 #[test]
 fn unicode_clipping_empty_views_and_zero_dimensions_are_safe() {
