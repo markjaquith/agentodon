@@ -100,3 +100,44 @@ fn custom_sidebar_programs_never_become_agents_or_tab_title_sources() {
     assert!(model.entries(None).is_empty());
     assert!(model.selected.is_none());
 }
+#[test]
+fn agents_in_an_unnamed_tab_keep_their_own_titles() {
+    let mut model = Model::new(Some("s"));
+    let view = |focused: &str| {
+        json!({"type":"session","view":{"session_id":"s","label":"Work","revision":1,"active_window_id":"window:00000000","windows":[{"window_id":"window:00000000","label":"Window 00000000","focused_block_id":focused,"layers":[{"blocks":[
+            {"block_id":"bar","label":"Agents"},{"block_id":"one","label":"shell"},{"block_id":"two","label":"shell"},{"block_id":"three","label":"shell"},{"block_id":"four","label":"shell"}]}]}]}})
+    };
+    model.apply(&view("one"));
+    for (block, title) in [
+        ("one", "OC | Focus bug"),
+        ("two", "OC | Key chords"),
+        ("three", "OC | New session"),
+        ("four", "OC | New session"),
+    ] {
+        model.apply(
+            &json!({"type":"block","session_id":"s","block_id":block,"info":{
+            "process":{"foreground":{"name":"opencode"}},
+            "status":{"records":[{"app":"opencode","state":"idle"}]},
+            "title":{"title":title}}}),
+        );
+    }
+    let titles = |model: &Model| {
+        model
+            .entries(Some("s"))
+            .iter()
+            .map(|a| a.title())
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        "OC | Focus bug",
+        "OC | Key chords",
+        "OC | New session · Pane 3",
+        "OC | New session · Pane 4",
+    ];
+    assert_eq!(titles(&model), expected);
+    // Moving focus between the panes does not rename them.
+    let mut second = view("two");
+    second["view"]["revision"] = json!(2);
+    model.apply(&second);
+    assert_eq!(titles(&model), expected);
+}

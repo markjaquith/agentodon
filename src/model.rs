@@ -237,7 +237,10 @@ impl Model {
             .find(|w| w["window_id"] == view["active_window_id"])
             .and_then(|w| w["focused_block_id"].as_str())
     }
-    fn tab_name(&self, sid: &str, window: &Value, agent_block: &str) -> String {
+    /// The tab's name and whether the user gave it one. An unnamed tab is named after
+    /// the agent's own terminal title, not the focused pane's: otherwise every agent
+    /// in a shared tab would carry whichever conversation has focus.
+    fn tab_name(&self, sid: &str, window: &Value, agent_block: &str) -> (String, bool) {
         let label = text(&window["label"]);
         let wid = text(&window["window_id"]);
         let tail: String = wid
@@ -249,7 +252,7 @@ impl Model {
             .rev()
             .collect();
         if !label.is_empty() && label != format!("Window {tail}") {
-            return clean(label);
+            return (clean(label), true);
         }
         let blocks: Vec<&str> = array(&window["layers"])
             .iter()
@@ -258,21 +261,18 @@ impl Model {
             .map(|b| text(&b["block_id"]))
             .collect();
         let focused = text(&window["focused_block_id"]);
-        for bid in blocks
-            .iter()
-            .copied()
-            .filter(|b| *b == focused)
-            .chain(std::iter::once(agent_block))
+        for bid in std::iter::once(agent_block)
+            .chain(blocks.iter().copied().filter(|b| *b == focused))
             .chain(blocks.iter().copied())
         {
             if let Some(info) = self.blocks.get(&(sid.into(), bid.into())) {
                 let title = clean(text(&info["title"]["title"]));
                 if !title.trim().is_empty() {
-                    return title;
+                    return (title, false);
                 }
             }
         }
-        clean(if label.is_empty() { "Tab" } else { label })
+        (clean(if label.is_empty() { "Tab" } else { label }), false)
     }
     fn reported_entries(&self) -> Vec<Agent> {
         let mut sessions: Vec<_> = self.sessions.iter().collect();
@@ -285,6 +285,7 @@ impl Model {
         });
         let mut result = Vec::new();
         let mut pane_labels = BTreeMap::new();
+        let mut unnamed = BTreeSet::new();
         for (sid, view) in sessions {
             for window in array(&view["windows"]) {
                 for block in array(&window["layers"])
@@ -314,6 +315,10 @@ impl Model {
                         label = clean(text(&info["title"]["title"]));
                     }
                     pane_labels.insert((sid.clone(), bid.into()), label);
+                    let (tab, named) = self.tab_name(sid, window, bid);
+                    if !named {
+                        unnamed.insert((sid.clone(), bid.to_owned()));
+                    }
                     result.push(Agent {
                         session_id: sid.clone(),
                         window_id: text(&window["window_id"]).into(),
@@ -324,7 +329,7 @@ impl Model {
                                 .filter(|s| !s.is_empty())
                                 .unwrap_or(sid),
                         ),
-                        tab: self.tab_name(sid, window, bid),
+                        tab,
                         process: name,
                         state,
                         pane: String::new(),
@@ -354,6 +359,18 @@ impl Model {
                 })
                 .collect();
             for (n, i) in indices.iter().enumerate() {
+                let agent = &result[*i];
+                // In an unnamed tab, an agent's own title already tells it apart.
+                if unnamed.contains(&agent.key())
+                    && pane_labels[&agent.key()] == agent.tab
+                    && indices
+                        .iter()
+                        .filter(|j| result[**j].tab == agent.tab)
+                        .count()
+                        == 1
+                {
+                    continue;
+                }
                 let label = &labels[n];
                 result[*i].pane = if labels.iter().filter(|l| *l == label).count() > 1 {
                     format!("{label} (pane {})", n + 1)
