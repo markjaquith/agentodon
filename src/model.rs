@@ -127,14 +127,6 @@ impl State {
     pub fn icon(self) -> &'static str {
         if self.hollow() { "○" } else { "●" }
     }
-    /// Two-cell-wide, two-row bar mirroring the dot: a solid block, or an outlined ring.
-    pub fn bar(self) -> [&'static str; 2] {
-        if self.hollow() {
-            ["┐", "┘"]
-        } else {
-            ["▐", "▐"]
-        }
-    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {

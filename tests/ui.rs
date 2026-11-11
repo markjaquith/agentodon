@@ -71,7 +71,8 @@ fn render_has_matching_colors_titles_and_mouse_targets() {
             bindings: &[],
         },
     );
-    assert!(frame.contains(" ○ ") && frame.contains("┐") && frame.contains("┘"));
+    let bar = format!("\x1b[1;32H{}▐", ui::color(&colors["idle"], false));
+    assert!(frame.contains(" ○ ") && frame.contains(&bar) && frame.contains("\x1b[2;32H"));
 }
 #[test]
 fn unicode_clipping_empty_views_and_zero_dimensions_are_safe() {

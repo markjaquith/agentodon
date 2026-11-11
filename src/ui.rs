@@ -200,11 +200,10 @@ pub fn render(
             }
             if bar {
                 line.push_str(&format!(
-                    "\x1b[{};{}H{}{}",
+                    "\x1b[{};{}H{}▐",
                     row + 1,
                     width + 2,
                     color(&colors[agent.state.name()], false),
-                    agent.state.bar()[part]
                 ));
             }
         } else if row == 0 && entries.is_empty() {
