@@ -130,9 +130,9 @@ impl State {
     /// Two-cell-wide, two-row bar mirroring the dot: a solid block, or an outlined ring.
     pub fn bar(self) -> [&'static str; 2] {
         if self.hollow() {
-            ["▛▜", "▙▟"]
+            ["▜", "▟"]
         } else {
-            ["██", "██"]
+            ["▐", "▐"]
         }
     }
 }

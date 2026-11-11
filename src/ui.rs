@@ -183,7 +183,7 @@ pub fn render(
                 hits.insert((row + 1) as u16, agent.clone());
             }
             let bar = is_selected && part < 2 && width >= 8;
-            let width = if bar { width - 3 } else { width };
+            let width = if bar { width - 2 } else { width };
             if part == 0 {
                 let prefix = clip(&format!(" {} ", agent.state.icon()), width);
                 let name = clip(&agent.title(), width.saturating_sub(prefix.width()));

@@ -39,8 +39,8 @@ fn render_has_matching_colors_titles_and_mouse_targets() {
     assert!(!frame.contains("Project"));
     assert!(frame.contains(&ui::color(&colors["selected"], true)));
     assert!(frame.contains(" ● "));
-    let bar = format!("\x1b[1;31H{}██", ui::color(&colors["done"], false));
-    assert!(frame.contains(&bar) && frame.contains("\x1b[2;31H"));
+    let bar = format!("\x1b[1;32H{}▐", ui::color(&colors["done"], false));
+    assert!(frame.contains(&bar) && frame.contains("\x1b[2;32H"));
     assert_eq!(hits[&1].block_id, "b");
     assert_eq!(hits[&2].block_id, "b");
     let (frame, hits) = ui::render(
@@ -71,7 +71,7 @@ fn render_has_matching_colors_titles_and_mouse_targets() {
             bindings: &[],
         },
     );
-    assert!(frame.contains(" ○ ") && frame.contains("▛▜") && frame.contains("▙▟"));
+    assert!(frame.contains(" ○ ") && frame.contains("▜") && frame.contains("▟"));
 }
 #[test]
 fn unicode_clipping_empty_views_and_zero_dimensions_are_safe() {
