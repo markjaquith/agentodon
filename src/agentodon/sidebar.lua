@@ -143,6 +143,43 @@ function module.register(config)
 	end
 	local now, repairs = 0, 0
 	local last_focus = {}
+	-- Where focus returns when it leaves a bar: the work pane it came from, else the
+	-- first work pane in the tiled layout, else any work pane (such as a floating one).
+	local function restore_target(w)
+		local ids, set = work(w), {}
+		for _, id in ipairs(ids) do
+			set[id] = true
+		end
+		if set[last_focus[w.window_id]] then
+			return last_focus[w.window_id]
+		end
+		local function leaf(node)
+			if not node then
+				return nil
+			end
+			if node.block_id then
+				return set[node.block_id] and node.block_id or nil
+			end
+			return leaf(node.split.before) or leaf(node.split.after)
+		end
+		return leaf(w.layers[1] and w.layers[1].layout) or ids[1]
+	end
+	-- The visible return-focus bar holding this tab's focus, if any. Every tiled block
+	-- with a bar's label counts, not only the first, so a duplicate left behind by a
+	-- repair cannot keep focus.
+	local function focused_return_bar(w)
+		for _, b in ipairs(w.layers[1] and w.layers[1].blocks or {}) do
+			local bar = owners[b.label]
+			if
+				b.block_id == w.focused_block_id
+				and bar
+				and bar.visible
+				and bar.focus == "return"
+			then
+				return bar
+			end
+		end
+	end
 	-- `active` is the tab the user is on. rex.session.focus_block also makes the block's
 	-- tab active, so focus is only ever restored there: visiting other tabs would flash
 	-- them and mark their focused agents as viewed.
@@ -292,12 +329,7 @@ function module.register(config)
 					assert(rex.call("block.close", { session_id = rex.session_id, block_id = id }))
 				end
 				if hidden_focus and w.window_id == active then
-					local target = work_ids[1]
-					for _, id in ipairs(work_ids) do
-						if id == last_focus[w.window_id] then
-							target = id
-						end
-					end
+					local target = restore_target(assert(window_by_id(w.window_id)))
 					if target then
 						assert(rex.session.focus_block({ block_id = target }))
 					end
@@ -328,24 +360,11 @@ function module.register(config)
 		if active and window_by_id(active) and view().active_window_id ~= active then
 			assert(rex.session.focus_window({ window_id = active }))
 		end
-		for _, w in ipairs(view().windows or {}) do
-			for _, bar in ipairs(bars) do
-				if
-					w.window_id == active
-					and bar.focus == "return"
-					and w.focused_block_id == slot(w, bar)
-				then
-					local ids = work(w)
-					local target = ids[1]
-					for _, id in ipairs(ids) do
-						if id == last_focus[w.window_id] then
-							target = id
-						end
-					end
-					if target then
-						assert(rex.session.focus_block({ block_id = target }))
-					end
-				end
+		local w = active and window_by_id(active)
+		if w and focused_return_bar(w) then
+			local target = restore_target(w)
+			if target then
+				assert(rex.session.focus_block({ block_id = target }))
 			end
 		end
 		for index, bar in ipairs(bars) do

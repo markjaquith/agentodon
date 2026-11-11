@@ -714,6 +714,27 @@ rex.call("block.close", {block_id = "work"})
 callbacks.session_view_changed(); tick()
 assert(#windows == 0, "controller stopped after an error")
 ]====],
+	[====[
+-- With no remembered origin, focus returns to the first work pane in layout order,
+-- never to a block listed earlier or to a floating pane.
+local w = windows[1]
+w.focused_block_id = nil
+w.layers[1].blocks = {{block_id = "late", label = "shell"}, {block_id = "work", label = "shell"}}
+w.layers[1].layout = {split = {split_id = "work-split", direction = "horizontal", ratio = 0.5,
+	before = {block_id = "work"}, after = {block_id = "late"}}}
+w.layers[2] = {kind = "floating", blocks = {{block_id = "float", label = "shell"}}}
+sidebar.register(config)
+show(true); tick()
+w.focused_block_id = "bar1"
+callbacks.session_view_changed(); tick()
+assert(w.focused_block_id == "work", "returned to " .. tostring(w.focused_block_id))
+-- A remembered origin still wins.
+w.focused_block_id = "late"
+callbacks.session_view_changed(); tick()
+w.focused_block_id = "bar1"
+callbacks.session_view_changed(); tick()
+assert(w.focused_block_id == "late")
+]====],
 }
 local original_open, original_rename = io.open, os.rename
 for index, code in ipairs(cases) do
