@@ -691,6 +691,29 @@ assert(#activations == 0, "visited background tab " .. tostring(activations[1]))
 assert(active == "tab" and windows[1].focused_block_id == "work")
 assert(#windows[2].layers[1].blocks == 2)
 ]====],
+	[====[
+-- A failed pass (here, the pointer query) must not end the controller: later events
+-- still return focus and close emptied tabs.
+sidebar.register(config)
+show(true); tick()
+local w = windows[1]
+local exec = getmetatable(rex.exec).__call
+getmetatable(rex.exec).__call = function()
+	return {ok = false, stderr = "timed out"}
+end
+w.focused_block_id = "bar1"
+callbacks.session_view_changed(); tick()
+assert(w.focused_block_id == "bar1")
+getmetatable(rex.exec).__call = exec
+tick()
+assert(w.focused_block_id == "work", "retry did not return focus")
+rex.session.focus_block = function() error("block vanished") end
+w.focused_block_id = "bar1"
+callbacks.session_view_changed(); tick(); tick(); tick(); tick()
+rex.call("block.close", {block_id = "work"})
+callbacks.session_view_changed(); tick()
+assert(#windows == 0, "controller stopped after an error")
+]====],
 }
 local original_open, original_rename = io.open, os.rename
 for index, code in ipairs(cases) do

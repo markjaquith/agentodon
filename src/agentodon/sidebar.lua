@@ -234,13 +234,16 @@ function module.register(config)
 			end)
 		end
 	end
-	maintain = function()
+	local function pass()
 		if not initialized then
 			return
 		end
 		local pointer, err =
 			rex.exec(config.pointer_command or { assert(config.pointer) }, { timeout = 1 })
-		assert(pointer and pointer.ok, err or "pointer query failed")
+		assert(
+			pointer and pointer.ok,
+			err or (pointer and pointer.stderr ~= "" and pointer.stderr) or "pointer query failed"
+		)
 		local p = assert(rex.json.decode(pointer.stdout))
 		now = p.time
 		if p.down then
@@ -356,6 +359,30 @@ function module.register(config)
 			end
 		end
 	end
+	-- The controller runs with --fail-fast, so one uncaught error would end focus
+	-- return, empty-tab closing, and bar creation for the rest of the session. Rex
+	-- state can change between a snapshot and a call (a pane closes, the pointer
+	-- query times out), so log failures and retry a few times; later events retry too.
+	local failures, retrying = 0, false
+	local function guarded(name, fn)
+		local ok, err = pcall(fn)
+		if ok then
+			failures = 0
+			return
+		end
+		failures = failures + 1
+		pcall(log, { kind = "maintenance-failed", step = name, error = tostring(err) })
+		if failures <= 3 and not retrying then
+			retrying = true
+			rex.after(0.25 * failures, function()
+				retrying = false
+				maintain()
+			end)
+		end
+	end
+	maintain = function()
+		guarded("maintain", pass)
+	end
 	-- The app autobalances a split it has just shown, briefly widening a new bar to half
 	-- the tab. Undo that as soon as the view changes instead of after the deferred,
 	-- pointer-checked maintenance pass. Only bars still initializing are touched, so a
@@ -384,7 +411,7 @@ function module.register(config)
 		end
 	end
 	rex.on("session_view_changed", function()
-		settle_new_bars()
+		guarded("settle", settle_new_bars)
 		defer()
 	end)
 	rex.on("active_window_changed", defer)
