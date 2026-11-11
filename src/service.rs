@@ -127,9 +127,14 @@ impl Service {
                     .model
                     .navigate(delta, command["block"].as_str(), Some(sid));
                 if kind.starts_with("resolve-") {
-                    return Ok(serde_json::to_value(agent)?);
+                    let mut result = serde_json::to_value(&agent)?;
+                    if let Some(block) = agent.as_ref().and_then(|a| self.return_block(a)) {
+                        result["return_block_id"] = json!(block);
+                    }
+                    return Ok(result);
                 }
                 if let Some(agent) = &agent {
+                    self.leave_tab(agent);
                     self.rex.focus(agent, &self.client)?;
                     self.model.view_agent(&agent.session_id, &agent.block_id);
                 }
@@ -143,6 +148,7 @@ impl Service {
                     .into_iter()
                     .find(|a| command["block"] == a.block_id)
                     .context("Agent no longer exists")?;
+                self.leave_tab(&agent);
                 self.rex.focus(&agent, &self.client)?;
                 self.model.view_agent(sid, &agent.block_id);
                 Ok(json!({"block_id":agent.block_id}))
@@ -152,6 +158,30 @@ impl Service {
                 Ok(Value::Null)
             }
             _ => bail!("Unknown sidebar command"),
+        }
+    }
+    /// See sidebars::return_target. Best effort: navigation proceeds regardless.
+    fn return_block(&self, agent: &crate::model::Agent) -> Option<String> {
+        let sid = &agent.session_id;
+        let catalog = &self.visibilities.get(sid)?.catalog;
+        let view = self.rex.api("session.view", Some(sid), json!({})).ok()?;
+        let active = text(&view["active_window_id"]);
+        sidebars::return_target(
+            &view,
+            catalog,
+            &agent.window_id,
+            self.model.work_focus(sid, active),
+        )
+    }
+    /// Focusing a pane in the active tab does not change tabs, so this settles the tab
+    /// being left without the flash of visiting it later.
+    fn leave_tab(&self, agent: &crate::model::Agent) {
+        if let Some(block) = self.return_block(agent) {
+            let _ = self.rex.api(
+                "session.focus_block",
+                Some(&agent.session_id),
+                json!({"block_id":block}),
+            );
         }
     }
     pub fn run(mut self) -> Result<()> {

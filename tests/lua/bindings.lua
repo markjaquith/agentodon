@@ -64,6 +64,19 @@ assert(not ok and tostring(err):match("cannot leave this session"))
 assert(not pcall(actions.agents_next.run, {}))
 ]====],
 	[====[
+-- Leaving a tab focused on its sidebar settles that tab first, while it is active.
+module.setup({})
+rex.exec = function() return {ok = true, stdout = "target"} end
+rex.json = {decode = function()
+	return {session_id = "s", window_id = "w2", block_id = "agent", return_block_id = "work"}
+end}
+local order = {}
+rex.session = {focus_block = function(args) order[#order + 1] = args.block_id; return {} end}
+rex.client = {queue = function() end}
+actions.agents_next.run({session_id = "s"})
+assert(order[1] == "work" and order[2] == "agent" and #order == 2)
+]====],
+	[====[
 module.setup({keys = {toggle = "cmd+shift+b", next = false}})
 assert(bindings["cmd+b"] == nil)
 assert(bindings["cmd+shift+b"] == "agents_toggle")

@@ -12,7 +12,7 @@ pub const INTERNAL_LABELS: &[&str] = &[
     "Agents",
     "Agentodon picker",
 ];
-fn internal_label(value: &str) -> bool {
+pub fn internal_label(value: &str) -> bool {
     INTERNAL_LABELS.contains(&value) || value.starts_with(crate::sidebars::PREFIX)
 }
 type Key = (String, String);
@@ -205,8 +205,34 @@ pub struct Model {
     sequence: u64,
     state_changes: BTreeMap<Key, u64>,
     previous_states: BTreeMap<Key, State>,
+    /// The last focused non-sidebar pane of each (session, tab).
+    work_focus: BTreeMap<Key, String>,
 }
 impl Model {
+    pub fn work_focus(&self, session: &str, window: &str) -> Option<&str> {
+        self.work_focus
+            .get(&(session.into(), window.into()))
+            .map(String::as_str)
+    }
+    fn remember_work_focus(&mut self, sid: &str, view: &Value) {
+        let windows = array(&view["windows"]);
+        self.work_focus
+            .retain(|(s, w), _| s != sid || windows.iter().any(|window| window["window_id"] == *w));
+        for window in windows {
+            let focused = &window["focused_block_id"];
+            let work = array(&window["layers"])
+                .iter()
+                .flat_map(|l| array(&l["blocks"]))
+                .find(|b| &b["block_id"] == focused)
+                .is_some_and(|b| !internal_label(text(&b["label"])));
+            if work {
+                self.work_focus.insert(
+                    (sid.into(), text(&window["window_id"]).into()),
+                    text(focused).into(),
+                );
+            }
+        }
+    }
     pub fn new(session: Option<&str>) -> Self {
         Self {
             focus_session: session.map(str::to_owned),
@@ -449,6 +475,7 @@ impl Model {
                 let sid = text(&event["session_id"]);
                 self.sessions.remove(sid);
                 self.blocks.retain(|k, _| k.0 != sid);
+                self.work_focus.retain(|k, _| k.0 != sid);
                 if self.focus_session.as_deref() == Some(sid) {
                     self.focus_session = None;
                     self.selected = None;
@@ -476,6 +503,7 @@ impl Model {
                 if self.focus_session.is_none() || focus_changed {
                     self.focus_session = Some(sid.clone());
                 }
+                self.remember_work_focus(&sid, view);
                 self.sessions.insert(sid.clone(), view.clone());
                 if self.focus_session.as_deref() == Some(&sid) {
                     self.update_selection();

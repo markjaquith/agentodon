@@ -120,3 +120,38 @@ fn sessions_do_not_share_exclusive_selection() {
     assert!(a.visible("files") && !a.visible("agents"));
     assert!(!b.visible("files") && b.visible("agents"));
 }
+#[test]
+fn leaving_a_tab_returns_its_focus_from_a_return_bar() {
+    use agentodon::sidebars::{Focus, return_target};
+    let view = |focused: &str| {
+        json!({"active_window_id":"origin","windows":[{"window_id":"origin","focused_block_id":focused,"layers":[
+            {"kind":"tiled","layout":{"split":{"before":{"block_id":"bar"},"after":{"split":{"before":{"block_id":"first"},"after":{"block_id":"second"}}}}},
+             "blocks":[{"block_id":"bar","label":"Agents"},{"block_id":"second","label":"shell"},{"block_id":"first","label":"shell"},{"block_id":"files","label":"Agentodon sidebar:files"}]},
+            {"kind":"floating","blocks":[{"block_id":"picker","label":"Agents"}]}]}]})
+    };
+    let mut files = custom("files", None);
+    files.focus = Focus::Retain;
+    let catalog = Catalog {
+        bars: vec![Definition::agents(), files],
+    };
+    let target = |focused, destination, remembered| {
+        return_target(&view(focused), &catalog, destination, remembered)
+    };
+    // Unknown origin: the first work pane in layout order, not in block-list order.
+    assert_eq!(target("bar", "elsewhere", None).as_deref(), Some("first"));
+    assert_eq!(
+        target("bar", "elsewhere", Some("second")).as_deref(),
+        Some("second")
+    );
+    // A remembered pane that has since closed is ignored.
+    assert_eq!(
+        target("bar", "elsewhere", Some("gone")).as_deref(),
+        Some("first")
+    );
+    // Same tab: the destination focus itself leaves the bar.
+    assert_eq!(target("bar", "origin", None), None);
+    // Work focus, a retain-focus bar, and the floating picker are left alone.
+    assert_eq!(target("second", "elsewhere", None), None);
+    assert_eq!(target("files", "elsewhere", None), None);
+    assert_eq!(target("picker", "elsewhere", None), None);
+}

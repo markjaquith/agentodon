@@ -28,6 +28,14 @@ local function navigate(command)
 		end
 		local target = assert(rex.json.decode(result.stdout))
 		assert(target.session_id == ctx.session_id, "Agent navigation cannot leave this session")
+		-- Leaving a tab whose focus is on a sidebar: settle it first, while it is still the
+		-- active tab, so it does not stay focused (and titled) on the sidebar.
+		if target.return_block_id then
+			rex.session.focus_block({
+				session_id = target.session_id,
+				block_id = target.return_block_id,
+			})
+		end
 		local focused, focus_err = rex.session.focus_block({
 			session_id = target.session_id,
 			block_id = target.block_id,

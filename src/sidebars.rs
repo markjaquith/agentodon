@@ -348,6 +348,64 @@ pub fn configured(rex: &crate::transport::Rex, client: &str) -> Result<Catalog> 
     catalog.validate()?;
     Ok(catalog)
 }
+/// The pane that should get focus in the active tab before navigation leaves it for
+/// `destination` (another tab), if that tab's focus is on a return-focus bar. The
+/// layout controller never visits background tabs, so without this the tab would keep
+/// the bar focused (and titled after it) until the user came back. Prefers the
+/// remembered work pane, then the first work pane in tiled layout order.
+pub fn return_target(
+    view: &Value,
+    catalog: &Catalog,
+    destination: &str,
+    remembered: Option<&str>,
+) -> Option<String> {
+    let active = &view["active_window_id"];
+    if active == destination {
+        return None;
+    }
+    let window = crate::model::array(&view["windows"])
+        .iter()
+        .find(|w| &w["window_id"] == active)?;
+    let layers = crate::model::array(&window["layers"]);
+    let focused = &window["focused_block_id"];
+    let on_bar = layers
+        .iter()
+        .filter(|l| l["kind"] != "floating")
+        .flat_map(|l| crate::model::array(&l["blocks"]))
+        .find(|b| &b["block_id"] == focused)
+        .is_some_and(|b| {
+            catalog
+                .bars
+                .iter()
+                .any(|bar| bar.focus == Focus::Return && bar.owns_label(text(&b["label"])))
+        });
+    if !on_bar {
+        return None;
+    }
+    let work: Vec<&str> = layers
+        .iter()
+        .flat_map(|l| crate::model::array(&l["blocks"]))
+        .filter(|b| !crate::model::internal_label(text(&b["label"])))
+        .map(|b| text(&b["block_id"]))
+        .collect();
+    fn leaf<'a>(node: &'a Value, work: &[&str]) -> Option<&'a str> {
+        if let Some(id) = node["block_id"].as_str() {
+            return work.contains(&id).then_some(id);
+        }
+        let split = node.get("split")?;
+        leaf(&split["before"], work).or_else(|| leaf(&split["after"], work))
+    }
+    remembered
+        .filter(|id| work.contains(id))
+        .or_else(|| {
+            layers
+                .iter()
+                .find(|l| l["kind"] != "floating")
+                .and_then(|l| leaf(&l["layout"], &work))
+        })
+        .or_else(|| work.first().copied())
+        .map(str::to_owned)
+}
 pub fn owned_label(label: &str) -> bool {
     label.starts_with(PREFIX)
         || ["Sidebar", "Sidebar slot", "Agents sidebar", "Agents"].contains(&label)
