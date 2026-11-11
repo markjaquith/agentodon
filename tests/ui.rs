@@ -39,6 +39,8 @@ fn render_has_matching_colors_titles_and_mouse_targets() {
     assert!(!frame.contains("Project"));
     assert!(frame.contains(&ui::color(&colors["selected"], true)));
     assert!(frame.contains(" ● "));
+    let bar = format!("\x1b[1;31H{}██", ui::color(&colors["done"], false));
+    assert!(frame.contains(&bar) && frame.contains("\x1b[2;31H"));
     assert_eq!(hits[&1].block_id, "b");
     assert_eq!(hits[&2].block_id, "b");
     let (frame, hits) = ui::render(
@@ -56,6 +58,20 @@ fn render_has_matching_colors_titles_and_mouse_targets() {
     assert!(hits.is_empty());
     assert!(frame.contains("cmd+shift+b"));
     assert!(!frame.contains("cmd+b"));
+    let idle = json!({"connected":true,"selected":"b","agents":[{"session_id":"s","window_id":"w","block_id":"b","workspace":"Project","tab":"Task","process":"pi","state":"idle"}]});
+    let (frame, _) = ui::render(
+        &idle,
+        &colors,
+        RenderOptions {
+            width: 32,
+            height: 2,
+            offset: 0,
+            help: false,
+            error: "",
+            bindings: &[],
+        },
+    );
+    assert!(frame.contains(" ○ ") && frame.contains("▛▜") && frame.contains("▙▟"));
 }
 #[test]
 fn unicode_clipping_empty_views_and_zero_dimensions_are_safe() {

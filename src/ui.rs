@@ -31,7 +31,7 @@ pub type Palette = BTreeMap<String, String>;
 pub fn palette_at(path: &Path) -> Palette {
     let mut colors: Palette = [
         ("background", "#24273a"),
-        ("selected", "#1e2030"),
+        ("selected", "#181926"),
         ("text", "#cad3f5"),
         ("subtext", "#a5adcb"),
         ("muted", "#6e738d"),
@@ -50,7 +50,7 @@ pub fn palette_at(path: &Path) -> Palette {
         .and_then(|s| toml::from_str::<toml::Value>(&s).ok())
     {
         for (key, source) in [
-            ("selected", "surface_dim"),
+            ("selected", "crust"),
             ("text", "text"),
             ("subtext", "subtext0"),
             ("muted", "overlay0"),
@@ -182,6 +182,8 @@ pub fn render(
             if part < 2 {
                 hits.insert((row + 1) as u16, agent.clone());
             }
+            let bar = is_selected && part < 2 && width >= 8;
+            let width = if bar { width - 3 } else { width };
             if part == 0 {
                 let prefix = clip(&format!(" {} ", agent.state.icon()), width);
                 let name = clip(&agent.title(), width.saturating_sub(prefix.width()));
@@ -195,6 +197,15 @@ pub fn render(
             } else if part == 1 {
                 line.push_str(&color(&colors["muted"], false));
                 line.push_str(&clip(&format!("   {}", agent.process), width));
+            }
+            if bar {
+                line.push_str(&format!(
+                    "\x1b[{};{}H{}{}",
+                    row + 1,
+                    width + 2,
+                    color(&colors[agent.state.name()], false),
+                    agent.state.bar()[part]
+                ));
             }
         } else if row == 0 && entries.is_empty() {
             line.push_str(&color(&colors["muted"], false));

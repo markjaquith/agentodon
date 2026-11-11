@@ -121,11 +121,18 @@ impl State {
             Self::Blocked => "blocked",
         }
     }
+    pub fn hollow(self) -> bool {
+        matches!(self, Self::Idle | Self::Unknown)
+    }
     pub fn icon(self) -> &'static str {
-        if matches!(self, Self::Idle | Self::Unknown) {
-            "○"
+        if self.hollow() { "○" } else { "●" }
+    }
+    /// Two-cell-wide, two-row bar mirroring the dot: a solid block, or an outlined ring.
+    pub fn bar(self) -> [&'static str; 2] {
+        if self.hollow() {
+            ["▛▜", "▙▟"]
         } else {
-            "●"
+            ["██", "██"]
         }
     }
 }
