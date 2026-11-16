@@ -27,6 +27,13 @@ agentodon setup
 this repository. The installed executable embeds its Lua resources and does not
 require Python or a separate C helper.
 
+On macOS, `setup` also installs a login service that starts Agentodon when the
+local Rex app attaches to a session, including after a reboot. It restores saved
+sidebar visibility and sizes without switching tabs or taking focus. Hidden
+sidebars stay hidden. The service takes a startup snapshot and then listens for
+events; it does not poll Rex. `setup --no-reload` only writes the Rex integration
+and does not install or change the login service.
+
 ## Use
 
 | Shortcut            | Action                            |
@@ -49,6 +56,7 @@ Edit `~/.config/rex/agentodon-config.lua` to override shortcuts:
 
 ```lua
 require("agentodon").setup({
+	autostart = true, -- Set false to disable automatic startup.
 	keys = {
 		toggle = "cmd+shift+b",
 		picker = "cmd+shift+o",
@@ -70,6 +78,8 @@ agentodon shutdown   # Stop Agentodon everywhere; leave work panes intact
 ```
 
 Logs and state live in `~/.local/state/agentodon/` (or `$XDG_STATE_HOME/agentodon/`).
+Startup failures are logged in `autostart.log` there. The login service is
+`~/Library/LaunchAgents/com.agentodon.autostart.plist`; `unsetup` removes it.
 Set `AGENTODON_STATE_DIR` to use a different directory for Agentodon alone.
 If Rex or fzf can't be found, set `AGENTODON_REX` or `AGENTODON_FZF` to its absolute
 path. After reinstalling or moving Agentodon, run `agentodon setup` again.

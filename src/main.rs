@@ -13,6 +13,7 @@ use std::{io::Write, path::PathBuf};
 
 #[derive(Clone, Debug, ValueEnum)]
 enum Command {
+    Autostart,
     Setup,
     Unsetup,
     Start,
@@ -111,6 +112,7 @@ fn pointer_state() -> Result<Value> {
 }
 fn run(args: Args) -> Result<Value> {
     match args.command {
+        Command::Autostart => return agentodon::autostart::run(),
         Command::Setup | Command::Unsetup => {
             return setup::configure(
                 args.config_dir.as_deref(),

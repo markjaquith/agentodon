@@ -240,6 +240,10 @@ pub fn configure(config_dir: Option<&Path>, remove: bool, reload: bool) -> Resul
             );
         }
     }
+    if reload && cfg!(target_os = "macos") {
+        crate::autostart::configure(remove)
+            .context("Rex integration saved, but configuring login autostart failed")?;
+    }
     Ok(
         json!({"configured":!remove,"changed":changed,"config":directory.join("init.lua"),"settings":settings,"backup":backup,"reloaded":rex.is_some()}),
     )

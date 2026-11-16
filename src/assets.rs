@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 const FILES: &[(&str, &str)] = &[
+    ("autostart.lua", include_str!("agentodon/autostart.lua")),
     ("bar-api.lua", include_str!("agentodon/bar-api.lua")),
     ("actions.lua", include_str!("agentodon/actions.lua")),
     ("layout.lua", include_str!("agentodon/layout.lua")),

@@ -262,6 +262,7 @@ local module = {}
 module.agents = bars.agents
 module.sidebar = bars.handle
 local registered = false
+local autostart = true
 local bound = {}
 local defaults = { toggle = "cmd+b", picker = "cmd+o", next = "alt+j", previous = "alt+k" }
 local actions = {
@@ -278,8 +279,15 @@ function module.setup(options)
 	end
 	assert(type(options) == "table", "Agentodon setup expects a table")
 	for name in pairs(options) do
-		assert(name == "keys" or name == "sidebars", "Unknown Agentodon option: " .. tostring(name))
+		assert(
+			name == "keys" or name == "sidebars" or name == "autostart",
+			"Unknown Agentodon option: " .. tostring(name)
+		)
 	end
+	assert(
+		options.autostart == nil or type(options.autostart) == "boolean",
+		"Agentodon autostart must be a boolean"
+	)
 	local keys = options.keys
 	assert(
 		keys == nil or keys == false or type(keys) == "table",
@@ -323,8 +331,17 @@ function module.setup(options)
 	end
 	if not registered then
 		register_actions()
+		rex.action({
+			name = "agentodon_autostart_config",
+			title = "Autostart Configuration",
+			category = "Agents",
+			run = function()
+				return { enabled = autostart }
+			end,
+		})
 		registered = true
 	end
+	autostart = options.autostart ~= false
 	bars.install(prepared)
 	-- Reconfiguration removes only our previous key/action pairs, not another
 	-- action a user may have since bound to the same key.

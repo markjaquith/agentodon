@@ -22,6 +22,10 @@ fn run(name: &str, resource: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 #[test]
+fn autostart_snapshots_then_handles_restore_events_without_polling() {
+    run("autostart", "autostart");
+}
+#[test]
 fn sidebar_layout_regressions() {
     run("sidebar", "sidebar");
 }

@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod autostart;
 pub mod control;
 pub mod launcher;
 pub mod model;
