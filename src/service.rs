@@ -261,7 +261,14 @@ impl Service {
                 server.publish(self.command(&json!({"command":"inspect"}))?);
             }
             if pending_prune && self.model.connected && !self.model.hydrating {
-                pending_prune = !prune_pickers(&self.client, &self.model.sessions)?;
+                let (done, gone) = prune_registry(&self.client, &self.model.sessions)?;
+                pending_prune = !done;
+                if !gone.is_empty() {
+                    for sid in &gone {
+                        self.visibilities.remove(sid);
+                    }
+                    server.publish(self.command(&json!({"command":"inspect"}))?);
+                }
             }
         }
         Ok(())
@@ -272,14 +279,34 @@ pub fn require_session(session: Option<&str>) -> Result<&str> {
         .filter(|s| !s.is_empty())
         .context("Run inside the desired Rex session, or specify --session")
 }
-pub fn prune_pickers(client: &str, views: &BTreeMap<String, Value>) -> Result<bool> {
+/// Forgets pickers and attached sessions that Rex no longer has. Returns whether pruning
+/// finished (the registry was free and every picker's tab has arrived) and the forgotten
+/// sessions.
+pub fn prune_registry(
+    client: &str,
+    views: &BTreeMap<String, Value>,
+) -> Result<(bool, Vec<String>)> {
     let Some(_lock) = Lock::try_acquire(&state::registry_path(client)?.with_extension("lock"))?
     else {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     };
     let mut registry = state::load_registry(client)?;
     let mut changed = false;
     let mut pending = false;
+    // A closed session's layout controller exits with it; a running one means the
+    // session is still being attached, so it is left alone.
+    let mut gone = Vec::new();
+    if let Some(sessions) = registry["sessions"].as_object_mut() {
+        sessions.retain(|sid, entry| {
+            let keep = views.contains_key(sid)
+                || crate::launcher::controller_alive(entry["layout_pid"].as_u64(), sid);
+            if !keep {
+                gone.push(sid.clone());
+            }
+            keep
+        });
+    }
+    changed |= !gone.is_empty();
     if let Some(pickers) = registry["pickers"].as_object_mut() {
         pickers.retain(|_, picker| {
             let view = views.get(text(&picker["session_id"]));
@@ -303,7 +330,7 @@ pub fn prune_pickers(client: &str, views: &BTreeMap<String, Value>) -> Result<bo
     if changed {
         state::save_registry(client, &registry)?;
     }
-    Ok(!pending)
+    Ok((!pending, gone))
 }
 pub fn watch_visibility(client: &str, session: Option<&str>, all_sidebars: bool) -> Result<()> {
     let signals = Signals::new()?;

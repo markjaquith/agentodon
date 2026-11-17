@@ -52,6 +52,33 @@ fn service_and_cli_preserve_session_scope_without_api_polling() {
     assert!(control::request(&sandbox.client, json!({"command":"bogus"})).is_err());
 }
 #[test]
+fn closed_sessions_are_forgotten_once_rex_is_hydrated() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.directory.path().join("state/agentodon");
+    fs::create_dir_all(&root).unwrap();
+    let registry = root.join(format!("{}.json", sandbox.client));
+    let sessions = json!({"s":{"layout_pid":null},"closed":{"layout_pid":null}});
+    fs::write(
+        &registry,
+        json!({"client_id":sandbox.client,"sessions":sessions}).to_string(),
+    )
+    .unwrap();
+    let _service = sandbox.start();
+    let mut attached = Value::Null;
+    for _ in 0..100 {
+        let saved: Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
+        attached = saved["sessions"].clone();
+        if attached.get("closed").is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(attached, json!({"s":{"layout_pid":null}}));
+    let inspect = control::request(&sandbox.client, json!({"command":"inspect"})).unwrap();
+    assert_eq!(inspect["session_sidebars"].as_object().unwrap().len(), 1);
+    assert!(inspect["session_sidebars"].get("s").is_some());
+}
+#[test]
 fn shutdown_retires_state_left_behind_by_a_restarted_app() {
     let sandbox = Sandbox::new();
     let root = sandbox.directory.path().join("state/agentodon");
