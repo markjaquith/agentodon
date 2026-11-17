@@ -69,6 +69,7 @@ fn identity_and_control_sanitizing() {
     );
     assert_eq!(agent_name("/projects/opencode/server.js"), None);
     assert_eq!(clean("a\x1b\t\n工作\u{200b}"), "a工作");
+    assert_eq!(clean("\u{f418} CAN-2073"), "\u{f418} CAN-2073");
 }
 
 #[test]
@@ -101,6 +102,31 @@ fn custom_sidebar_programs_never_become_agents_or_tab_title_sources() {
     assert!(model.selected.is_none());
 }
 #[test]
+fn terminal_titles_strip_agent_prefixes_only_when_nonempty() {
+    for (title, expected) in [
+        ("π - agentodon", "agentodon"),
+        ("π - 工作", "工作"),
+        ("OC | Focus bug", "Focus bug"),
+        ("π - ", "π - "),
+        ("π -   ", "π -   "),
+        ("OC | ", "OC | "),
+        ("Plain title", "Plain title"),
+        ("Keep π - inside", "Keep π - inside"),
+    ] {
+        let mut model = Model::new(Some("s"));
+        model.apply(&json!({"type":"session","view":{"session_id":"s","active_window_id":"w","windows":[{"window_id":"w","focused_block_id":"b","layers":[{"blocks":[{"block_id":"b","label":"shell"}]}]}]}}));
+        model.apply(
+            &json!({"type":"block","session_id":"s","block_id":"b","info":{
+                "process":{"foreground":{"name":"pi"}},
+                "status":{"records":[{"app":"pi","state":"idle"}]},
+                "title":{"title":title}
+            }}),
+        );
+        assert_eq!(model.entries(Some("s"))[0].title(), expected, "{title:?}");
+    }
+}
+
+#[test]
 fn agents_in_an_unnamed_tab_keep_their_own_titles() {
     let mut model = Model::new(Some("s"));
     let view = |focused: &str| {
@@ -129,10 +155,10 @@ fn agents_in_an_unnamed_tab_keep_their_own_titles() {
             .collect::<Vec<_>>()
     };
     let expected = [
-        "OC | Focus bug",
-        "OC | Key chords",
-        "OC | New session · Pane 3",
-        "OC | New session · Pane 4",
+        "Focus bug",
+        "Key chords",
+        "New session · Pane 3",
+        "New session · Pane 4",
     ];
     assert_eq!(titles(&model), expected);
     // Moving focus between the panes does not rename them.

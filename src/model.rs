@@ -32,11 +32,21 @@ pub fn clean(value: &str) -> String {
                 GeneralCategory::Control
                     | GeneralCategory::Format
                     | GeneralCategory::Surrogate
-                    | GeneralCategory::PrivateUse
                     | GeneralCategory::Unassigned
             )
         })
         .collect()
+}
+/// A pane's terminal title, without OpenCode's `OC | ` or Pi's `π - ` prefix.
+fn terminal_title(info: &Value) -> String {
+    let title = clean(text(&info["title"]["title"]));
+    match title
+        .strip_prefix("OC | ")
+        .or_else(|| title.strip_prefix("π - "))
+    {
+        Some(rest) if !rest.trim().is_empty() => rest.into(),
+        _ => title,
+    }
 }
 pub fn agent_name(value: &str) -> Option<String> {
     let lower = value.to_lowercase();
@@ -266,7 +276,7 @@ impl Model {
             .chain(blocks.iter().copied())
         {
             if let Some(info) = self.blocks.get(&(sid.into(), bid.into())) {
-                let title = clean(text(&info["title"]["title"]));
+                let title = terminal_title(info);
                 if !title.trim().is_empty() {
                     return (title, false);
                 }
@@ -312,7 +322,7 @@ impl Model {
                         .unwrap_or_default();
                     let mut label = clean(text(&block["label"]));
                     if label.is_empty() || label == "shell" {
-                        label = clean(text(&info["title"]["title"]));
+                        label = terminal_title(info);
                     }
                     pane_labels.insert((sid.clone(), bid.into()), label);
                     let (tab, named) = self.tab_name(sid, window, bid);
