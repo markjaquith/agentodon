@@ -7,10 +7,20 @@ local binary = config.binary or "agentodon"
 local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local directory = assert(source:match("^(.*)/"))
 local bars = assert(loadfile(directory .. "/bar-api.lua"))({ binary = binary })
+-- Rex keeps handling keys while an action waits for rex.exec, so rapid presses overlap.
+-- The service resolves them in order; a press that a later one has overtaken leaves the
+-- focus to it rather than landing after it and moving focus backward.
+local navigations = {}
 local function navigate(command)
 	return function(ctx)
 		local argv = { binary, "resolve-" .. command }
 		assert(ctx.session_id, "Choose a Rex session for agent navigation")
+		local sid = ctx.session_id
+		local generation = (navigations[sid] or 0) + 1
+		navigations[sid] = generation
+		local function current()
+			return navigations[sid] == generation
+		end
 		argv[#argv + 1] = "--session"
 		argv[#argv + 1] = ctx.session_id
 		if ctx.client_id then
@@ -28,6 +38,9 @@ local function navigate(command)
 		end
 		local target = assert(rex.json.decode(result.stdout))
 		assert(target.session_id == ctx.session_id, "Agent navigation cannot leave this session")
+		if not current() then
+			return
+		end
 		-- Leaving a tab whose focus is on a sidebar: settle it first, while it is still the
 		-- active tab, so it does not stay focused (and titled) on the sidebar.
 		if target.return_block_id then
@@ -36,11 +49,17 @@ local function navigate(command)
 				block_id = target.return_block_id,
 			})
 		end
+		if not current() then
+			return
+		end
 		local focused, focus_err = rex.session.focus_block({
 			session_id = target.session_id,
 			block_id = target.block_id,
 		})
 		assert(focused, focus_err)
+		if not current() then
+			return
+		end
 		-- Queue app work until the key action returns, avoiding an RPC cycle.
 		rex.client.queue(
 			"session.select",

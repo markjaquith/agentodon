@@ -93,6 +93,76 @@ fn history_is_private_atomic_and_skips_unchanged_writes() {
     assert_eq!(restored.tracking(), before);
 }
 
+fn navigation_service(agents: &[&str]) -> Service {
+    let windows: Vec<_> = agents
+        .iter()
+        .map(|b| json!({"window_id":format!("w-{b}"),"focused_block_id":b,"layers":[{"blocks":[{"block_id":b,"label":"shell"}]}]}))
+        .collect();
+    let mut model = Model::new(Some("s"));
+    model.apply(&json!({"type":"session","view":{"session_id":"s","revision":1,"active_window_id":format!("w-{}", agents[0]),"windows":windows}}));
+    for b in agents {
+        model.apply(
+            &json!({"type":"block","session_id":"s","block_id":b,"info":{
+                "process":{"foreground":{"name":"opencode"}},
+                "status":{"records":[{"app":"opencode","state":"idle"}]}
+            }}),
+        );
+    }
+    Service {
+        model,
+        visibilities: BTreeMap::new(),
+        stopped: false,
+        session: "s".into(),
+        client: "test".into(),
+        rex: Rex {
+            path: "/not-used".into(),
+        },
+        navigation: BTreeMap::new(),
+    }
+}
+
+fn resolve(service: &mut Service, command: &str, block: Option<&str>) -> String {
+    let result = service
+        .command(&json!({"command":command,"session":"s","block":block}))
+        .unwrap();
+    result["block_id"].as_str().unwrap().into()
+}
+
+#[test]
+fn overlapping_presses_continue_from_the_latest_target() {
+    let mut service = navigation_service(&["a", "b", "c", "d"]);
+    // Rex has not yet switched tabs, so every press still reports the first pane.
+    assert_eq!(resolve(&mut service, "resolve-next", Some("a")), "b");
+    assert_eq!(resolve(&mut service, "resolve-next", Some("a")), "c");
+    // An earlier press's tab switch lands; that pane is still behind the burst.
+    assert_eq!(resolve(&mut service, "resolve-next", Some("b")), "d");
+    assert_eq!(resolve(&mut service, "resolve-previous", Some("c")), "c");
+    // Without a reported pane, the model's lagging focus is behind the burst too.
+    assert_eq!(resolve(&mut service, "resolve-next", None), "d");
+    // Once Rex catches up, the reported pane is authoritative again.
+    assert_eq!(resolve(&mut service, "resolve-next", Some("d")), "a");
+}
+
+#[test]
+fn overlapping_presses_wrap_between_two_agents() {
+    let mut service = navigation_service(&["a", "b"]);
+    assert_eq!(resolve(&mut service, "resolve-next", Some("a")), "b");
+    assert_eq!(resolve(&mut service, "resolve-next", Some("a")), "a");
+    assert_eq!(resolve(&mut service, "resolve-next", Some("b")), "b");
+    assert_eq!(resolve(&mut service, "resolve-next", Some("b")), "a");
+}
+
+#[test]
+fn panes_left_by_an_old_burst_are_reported_truthfully() {
+    let mut service = navigation_service(&["a", "b", "c"]);
+    assert_eq!(resolve(&mut service, "resolve-next", Some("a")), "b");
+    // After the burst, returning to a pane it left navigates from that pane.
+    service.navigation.get_mut("s").unwrap().at -= agentodon::service::BURST;
+    assert_eq!(resolve(&mut service, "resolve-next", Some("a")), "b");
+    // A pane outside the burst is never treated as stale.
+    assert_eq!(resolve(&mut service, "resolve-next", Some("c")), "a");
+}
+
 #[test]
 fn visibility_commands_do_not_change_the_agent_model_or_other_sessions() {
     let directory = tempfile::tempdir().unwrap();
@@ -112,6 +182,7 @@ fn visibility_commands_do_not_change_the_agent_model_or_other_sessions() {
         rex: Rex {
             path: "/not-used".into(),
         },
+        navigation: BTreeMap::new(),
     };
     let before = service.model.snapshot(None);
     assert_eq!(

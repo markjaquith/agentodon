@@ -10,7 +10,22 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use crossbeam_channel::{select, unbounded};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, io::Write, sync::atomic::Ordering, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Write,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+/// How long after a navigation a press may still report a pane the burst already left.
+pub const BURST: Duration = Duration::from_millis(1500);
+
+/// The latest navigation in a session and the panes it has left behind.
+pub struct Burst {
+    pub target: String,
+    pub stale: BTreeSet<String>,
+    pub at: Instant,
+}
 
 pub struct Service {
     pub model: Model,
@@ -19,6 +34,7 @@ pub struct Service {
     pub session: String,
     pub client: String,
     pub rex: Rex,
+    pub navigation: BTreeMap<String, Burst>,
 }
 impl Service {
     pub fn new(rex: Rex, session: &str, client: &str, attach: bool) -> Result<Self> {
@@ -40,6 +56,7 @@ impl Service {
             session: session.into(),
             client: client.into(),
             rex,
+            navigation: BTreeMap::new(),
         })
     }
     pub fn command(&mut self, command: &Value) -> Result<Value> {
@@ -123,9 +140,7 @@ impl Service {
             "next" | "previous" | "resolve-next" | "resolve-previous" => {
                 let sid = require_session(session)?;
                 let delta = if kind.ends_with("next") { 1 } else { -1 };
-                let agent = self
-                    .model
-                    .navigate(delta, command["block"].as_str(), Some(sid));
+                let agent = self.navigate(sid, delta, command["block"].as_str());
                 if kind.starts_with("resolve-") {
                     let mut result = serde_json::to_value(&agent)?;
                     if let Some(block) = agent.as_ref().and_then(|a| self.return_block(a)) {
@@ -159,6 +174,44 @@ impl Service {
             }
             _ => bail!("Unknown sidebar command"),
         }
+    }
+    /// Rapid presses overlap: Rex keeps handling keys while an action waits for its
+    /// `resolve-*` command, and the app changes tabs only after each action returns. A
+    /// press can therefore report a pane that an earlier press of the same burst already
+    /// left; navigation continues from that burst's latest target instead.
+    fn navigate(
+        &mut self,
+        sid: &str,
+        delta: i32,
+        reported: Option<&str>,
+    ) -> Option<crate::model::Agent> {
+        let focused = self.model.sessions.get(sid).and_then(Model::focused);
+        let origin = reported.or(focused).map(str::to_owned);
+        let burst = self
+            .navigation
+            .remove(sid)
+            .filter(|b| b.at.elapsed() < BURST)
+            .filter(|b| origin.as_ref().is_some_and(|o| b.stale.contains(o)));
+        let from = burst.as_ref().map(|b| b.target.as_str()).or(reported);
+        let agent = self.model.navigate(delta, from, Some(sid))?;
+        let mut stale = burst
+            .map(|b| {
+                let mut stale = b.stale;
+                stale.insert(b.target);
+                stale
+            })
+            .unwrap_or_default();
+        stale.extend(origin);
+        stale.remove(&agent.block_id);
+        self.navigation.insert(
+            sid.into(),
+            Burst {
+                target: agent.block_id.clone(),
+                stale,
+                at: Instant::now(),
+            },
+        );
+        Some(agent)
     }
     /// See sidebars::return_target. Best effort: navigation proceeds regardless.
     fn return_block(&self, agent: &crate::model::Agent) -> Option<String> {

@@ -77,6 +77,37 @@ actions.agents_next.run({session_id = "s"})
 assert(order[1] == "work" and order[2] == "agent" and #order == 2)
 ]====],
 	[====[
+-- A press overtaken while it waits for its target leaves focus to the newer press.
+module.setup({})
+local calls, focused, queued = 0, {}, {}
+rex.exec = function(argv)
+	calls = calls + 1
+	local call = calls
+	if call == 1 then
+		-- Rex runs the next key press while this one waits.
+		actions.agents_next.run({session_id = "s", block_id = "a"})
+		-- Presses in another session do not overtake this one's sibling.
+		actions.agents_next.run({session_id = "other", block_id = "x"})
+	end
+	return {ok = true, stdout = tostring(call)}
+end
+rex.json = {decode = function(value)
+	local sid = value == "3" and "other" or "s"
+	return {session_id = sid, window_id = "w" .. value, block_id = "agent" .. value}
+end}
+rex.session = {focus_block = function(args) focused[#focused + 1] = args.block_id; return {} end}
+rex.client = {queue = function(_, args) queued[#queued + 1] = args.window_id end}
+actions.agents_next.run({session_id = "s", block_id = "a"})
+assert(#focused == 2 and focused[1] == "agent2" and focused[2] == "agent3")
+assert(#queued == 2 and queued[1] == "w2" and queued[2] == "w3")
+-- Sequential presses are never treated as overtaken.
+focused, queued = {}, {}
+rex.exec = function() return {ok = true, stdout = "4"} end
+actions.agents_next.run({session_id = "s", block_id = "agent2"})
+actions.agents_previous.run({session_id = "s", block_id = "agent4"})
+assert(#focused == 2 and #queued == 2)
+]====],
+	[====[
 module.setup({keys = {toggle = "cmd+shift+b", next = false}})
 assert(bindings["cmd+b"] == nil)
 assert(bindings["cmd+shift+b"] == "agents_toggle")
