@@ -2,7 +2,7 @@ use agentodon::{
     control, launcher, picker,
     service::{self, Service, require_session},
     setup,
-    sidebars::{self, Kind, Operation, Sidebars},
+    sidebars::{self, Kind, Operation, Renderer, Sidebars},
     transport::Rex,
     ui,
 };
@@ -83,6 +83,9 @@ struct Args {
     operation: Option<String>,
     #[arg(long)]
     all_sidebars: bool,
+    /// Try the graphics renderer in a standalone `ui` pane.
+    #[arg(long)]
+    graphics: bool,
 }
 fn pointer_state() -> Result<Value> {
     #[cfg(target_os = "macos")]
@@ -152,7 +155,18 @@ fn run(args: Args) -> Result<Value> {
     let session = args.session.as_deref();
     match args.command {
         Command::Ui => {
-            ui::run(&rex, require_session(session)?, &client)?;
+            ui::run_sidebar(
+                &rex,
+                require_session(session)?,
+                &client,
+                "agents",
+                "Agents",
+                if args.graphics {
+                    Renderer::Graphics
+                } else {
+                    Renderer::Text
+                },
+            )?;
             Ok(Value::Null)
         }
         Command::Serve => {
@@ -202,7 +216,7 @@ fn run(args: Args) -> Result<Value> {
                     .context("run-sidebar requires --sidebar")?,
             )?;
             if bar.kind == Kind::Agents {
-                ui::run_sidebar(&rex, session, &client, &bar.id, &bar.title)?;
+                ui::run_sidebar(&rex, session, &client, &bar.id, &bar.title, bar.renderer)?;
                 return Ok(Value::Null);
             }
             let command = sidebars::command_for(bar, session, &client, &launcher::binary()?);

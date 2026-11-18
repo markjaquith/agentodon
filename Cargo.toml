@@ -10,6 +10,7 @@ exclude = ["site/**", ".github/**", ".playwright-mcp/**"]
 
 [dependencies]
 anyhow = "1"
+base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
 crossbeam-channel = "0.5"
 crossterm = "0.29"
@@ -24,6 +25,9 @@ toml = "0.9"
 unicode-general-category = "1"
 unicode-width = "0.2"
 wait-timeout = "0.2"
+
+[build-dependencies]
+cc = "1"
 
 [profile.release]
 lto = "thin"

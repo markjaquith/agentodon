@@ -18,6 +18,18 @@ pub enum Kind {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum Renderer {
+    #[default]
+    Text,
+    Graphics,
+}
+impl Renderer {
+    fn is_text(&self) -> bool {
+        *self == Self::Text
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Placement {
     #[default]
     Left,
@@ -42,6 +54,8 @@ pub struct Definition {
     pub title: String,
     #[serde(default)]
     pub kind: Kind,
+    #[serde(default, skip_serializing_if = "Renderer::is_text")]
+    pub renderer: Renderer,
     #[serde(default)]
     pub command: Vec<String>,
     #[serde(default)]
@@ -63,6 +77,7 @@ impl Definition {
             id: "agents".into(),
             title: "Agents".into(),
             kind: Kind::Agents,
+            renderer: Renderer::Text,
             command: Vec::new(),
             cwd: None,
             placement: Placement::Left,
@@ -132,6 +147,10 @@ impl Catalog {
                 "The 'agents' id is reserved for the Agents preset"
             );
             if bar.kind == Kind::Command {
+                ensure!(
+                    bar.renderer == Renderer::Text,
+                    "The graphics renderer is only available for Agents"
+                );
                 ensure!(
                     !bar.command.is_empty() && !bar.command[0].trim().is_empty(),
                     "Sidebar {} needs an argv command",

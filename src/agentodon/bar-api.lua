@@ -9,6 +9,7 @@ local allowed = {
 	id = true,
 	title = true,
 	kind = true,
+	renderer = true,
 	command = true,
 	cwd = true,
 	placement = true,
@@ -70,6 +71,15 @@ function module.prepare(definitions)
 		local kind = definition.kind or "command"
 		assert(kind == "agents" or kind == "command", "Invalid sidebar kind: " .. tostring(kind))
 		assert(id ~= "agents" or kind == "agents", "The agents id is reserved for agents()")
+		local renderer = definition.renderer
+		assert(
+			renderer == nil or renderer == "text" or renderer == "graphics",
+			"Invalid sidebar renderer"
+		)
+		assert(
+			renderer ~= "graphics" or kind == "agents",
+			"The graphics renderer is only available for Agents"
+		)
 		local placement = definition.placement or "left"
 		assert(
 			({ left = true, right = true, top = true, bottom = true })[placement],
@@ -141,6 +151,7 @@ function module.prepare(definitions)
 			id = id,
 			title = title,
 			kind = kind,
+			renderer = renderer == "graphics" and renderer or nil,
 			command = command,
 			cwd = definition.cwd,
 			placement = placement,

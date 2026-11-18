@@ -34,6 +34,8 @@ local invalid = {
 	false,
 	{},
 	{ { id = "files", title = "Files", command = "cat" } },
+	{ { id = "files", title = "Files", command = { "cat" }, renderer = "graphics" } },
+	{ app.agents({ renderer = "invalid" }) },
 	{ { id = "../bad", title = "Bad", command = { "cat" } } },
 	{ { id = "files", title = "Files", command = { "cat" }, typo = true } },
 	{
@@ -63,7 +65,7 @@ for _, sidebars in ipairs(invalid) do
 end
 app.setup({
 	sidebars = {
-		app.agents({ exclusive = "primary" }),
+		app.agents({ exclusive = "primary", renderer = "graphics" }),
 		{
 			id = "files",
 			title = "Files",
@@ -81,6 +83,7 @@ assert(actions.agentodon_autostart_config.run().enabled)
 assert(bindings["cmd+b"] == "agents_toggle" and bindings["cmd+e"] == "sidebar_files_toggle")
 local catalog = actions.agentodon_sidebar_config.run()
 assert(#catalog.bars == 2 and catalog.bars[1].kind == "agents")
+assert(catalog.bars[1].renderer == "graphics")
 assert(
 	catalog.bars[2].id == "files"
 		and catalog.bars[2].visible == false
@@ -93,6 +96,7 @@ assert(actions.sidebar_files_toggle.run(ctx).queued)
 assert(files.actions.toggle == "sidebar_files_toggle" and executed == 4)
 rex.bind("cmd+e", "someone_else")
 app.setup({ sidebars = { app.agents() } })
+assert(actions.agentodon_sidebar_config.run().bars[1].renderer == nil)
 assert(bindings["cmd+e"] == "someone_else")
 assert(not pcall(files.show, ctx), "Removed handles must not control stale service registrations")
 local count = registrations

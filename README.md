@@ -47,8 +47,8 @@ Click an agent to focus it. In the switcher, use Tab / Shift-Tab to cycle
 Attention, Working, and All; type to filter; Enter to focus; Esc to cancel.
 
 A solid green dot means a completed agent you haven't viewed yet. A hollow green
-dot means idle or already viewed. Status reporting depends on the agent's Rex
-integration.
+dot means idle or already viewed. Three pulsing dots mean the agent is working.
+Status reporting depends on the agent's Rex integration.
 
 ## Configure
 

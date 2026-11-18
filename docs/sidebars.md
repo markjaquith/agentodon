@@ -35,6 +35,24 @@ shortcuts. An explicit nonempty list is the complete set: there are no implicit
 additions. Install the content programs you reference (`yazi` in these examples);
 executables are checked before changing a layout.
 
+### Opt in to graphics for Agents
+
+```lua
+local app = require("agentodon")
+app.setup({ sidebars = { app.agents({ renderer = "graphics" }) } })
+```
+
+On macOS with Rex's Kitty graphics support, this draws agent cards in the system
+font. Click targets, scrolling, keyboard navigation, and focus work as before.
+Text is the default and is used when pane geometry or bitmap rendering is
+unavailable; graphics cards are not drawn on top of text. Help always uses
+text. The cards redraw on terminal resize, including pixel-size
+changes, without polling Rex. To try the renderer in a standalone pane without
+reconfiguring your sidebar, run `agentodon ui --graphics` inside Rex.
+
+When upgrading, the running Agentodon service must also be on a version that
+understands `renderer`. Building or installing does not restart it.
+
 ## Replace Agents
 
 Leave `app.agents()` out of the list:

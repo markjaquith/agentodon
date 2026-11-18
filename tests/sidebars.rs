@@ -1,4 +1,6 @@
-use agentodon::sidebars::{Catalog, Definition, Kind, Operation, Sidebars, parse_catalog};
+use agentodon::sidebars::{
+    Catalog, Definition, Kind, Operation, Renderer, Sidebars, parse_catalog,
+};
 use serde_json::json;
 
 fn custom(id: &str, exclusive: Option<&str>) -> Definition {
@@ -11,6 +13,24 @@ fn custom(id: &str, exclusive: Option<&str>) -> Definition {
         visible: false,
         ..Definition::agents()
     }
+}
+#[test]
+fn graphics_is_opt_in_and_only_for_agents() {
+    let default = Catalog::default();
+    assert_eq!(default.bars[0].renderer, Renderer::Text);
+    assert!(
+        serde_json::to_value(default).unwrap()["bars"][0]
+            .get("renderer")
+            .is_none()
+    );
+    let configured = parse_catalog(
+        &json!({"bars":[{"id":"agents","title":"Agents","kind":"agents","renderer":"graphics"}]}),
+    )
+    .unwrap();
+    assert_eq!(configured.bars[0].renderer, Renderer::Graphics);
+    let mut files = custom("files", None);
+    files.renderer = Renderer::Graphics;
+    assert!(Catalog { bars: vec![files] }.validate().is_err());
 }
 #[test]
 fn coexist_replacement_and_default_target_are_explicit() {

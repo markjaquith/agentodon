@@ -1,7 +1,9 @@
 //! Mouse-first sidebar content. Rendering is pure; the shared service owns the model.
 use crate::{
     control::{self, Subscription},
-    model::{Agent, array, clean, scope_snapshot, text},
+    graphics::Graphics,
+    model::{Agent, State, array, clean, scope_snapshot, text},
+    sidebars::Renderer,
     signals::Signals,
     state,
     transport::Rex,
@@ -128,6 +130,7 @@ pub fn agents(snapshot: &Value) -> Vec<Agent> {
         .filter_map(|a| serde_json::from_value(a.clone()).ok())
         .collect()
 }
+#[derive(Clone, Copy)]
 pub struct RenderOptions<'a> {
     pub width: usize,
     pub height: usize,
@@ -140,6 +143,45 @@ pub fn render(
     snapshot: &Value,
     colors: &Palette,
     options: RenderOptions<'_>,
+) -> (String, BTreeMap<u16, Agent>) {
+    render_rows(snapshot, colors, options, true, 0)
+}
+
+const PULSE_INTERVAL: Duration = Duration::from_millis(220);
+const DOT_FRAMES: [&str; 3] = ["•··", "·•·", "··•"];
+
+#[derive(Default)]
+struct Pulse {
+    phase: u8,
+    next: Option<Instant>,
+}
+impl Pulse {
+    fn update(&mut self, now: Instant, running: bool) -> bool {
+        let old = self.phase;
+        if !running {
+            *self = Self::default();
+        } else if let Some(next) = self.next {
+            if now >= next {
+                self.phase = (self.phase + 1) % 3;
+                self.next = Some(now + PULSE_INTERVAL);
+            }
+        } else {
+            self.next = Some(now + PULSE_INTERVAL);
+        }
+        old != self.phase
+    }
+}
+
+fn card_rows(height: usize, connected: bool, error: &str) -> usize {
+    height.saturating_sub(usize::from(!connected || !error.is_empty()))
+}
+
+fn render_rows(
+    snapshot: &Value,
+    colors: &Palette,
+    options: RenderOptions<'_>,
+    paint_cards: bool,
+    phase: u8,
 ) -> (String, BTreeMap<u16, Agent>) {
     let RenderOptions {
         width,
@@ -158,14 +200,16 @@ pub fn render(
     } else {
         ""
     };
-    let rows = height.saturating_sub(usize::from(!footer.is_empty()));
+    let rows = card_rows(height, snapshot["connected"] == true, error);
     let mut lines = Vec::new();
     let mut hits = BTreeMap::new();
     for row in 0..rows {
         let index = row / 3 + offset;
         let part = row % 3;
         let agent = entries.get(index);
-        let is_selected = agent.is_some_and(|a| a.block_id == selected);
+        // The bitmap owns both the labels and the selection treatment. Keep
+        // the terminal background uniform even at the clipped pane edges.
+        let is_selected = paint_cards && agent.is_some_and(|a| a.block_id == selected);
         let bg = &colors[if is_selected && part < 2 {
             "selected"
         } else {
@@ -184,8 +228,31 @@ pub fn render(
             }
             let bar = is_selected && part < 2 && width >= 8;
             let width = if bar { width - 2 } else { width };
+            if !paint_cards {
+                lines.push(line);
+                continue;
+            }
+            let (icon, padding) = if width >= 10 {
+                (
+                    if agent.state == State::Working {
+                        DOT_FRAMES[usize::from(phase)]
+                    } else {
+                        agent.state.icon()
+                    },
+                    5,
+                )
+            } else {
+                (
+                    if agent.state == State::Working {
+                        ["•", "●", "·"][usize::from(phase)]
+                    } else {
+                        agent.state.icon()
+                    },
+                    3,
+                )
+            };
             if part == 0 {
-                let prefix = clip(&format!(" {} ", agent.state.icon()), width);
+                let prefix = padded(&format!(" {icon}"), width.min(padding));
                 let name = clip(&agent.title(), width.saturating_sub(prefix.width()));
                 line.push_str(&format!(
                     "{}{}\x1b[1m{}{}\x1b[22m",
@@ -196,7 +263,7 @@ pub fn render(
                 ));
             } else if part == 1 {
                 line.push_str(&color(&colors["muted"], false));
-                line.push_str(&clip(&format!("   {}", agent.process), width));
+                line.push_str(&clip(&format!("{:padding$}{}", "", agent.process), width));
             }
             if bar {
                 line.push_str(&format!(
@@ -373,7 +440,7 @@ pub fn run(rex: &Rex, session: &str, client: &str) -> Result<()> {
     run_titled(rex, session, client, "Agents")
 }
 pub fn run_titled(rex: &Rex, session: &str, client: &str, title: &str) -> Result<()> {
-    run_sidebar(rex, session, client, "agents", title)
+    run_sidebar(rex, session, client, "agents", title, Renderer::Text)
 }
 pub fn run_sidebar(
     rex: &Rex,
@@ -381,12 +448,27 @@ pub fn run_sidebar(
     client: &str,
     sidebar: &str,
     title: &str,
+    renderer: Renderer,
 ) -> Result<()> {
     let signals = Signals::new()?;
     let _terminal = TerminalGuard::enter_titled(title)?;
+    let mut graphics = (renderer == Renderer::Graphics)
+        .then(Graphics::new)
+        .flatten();
     watch_terminal(signals.stopped.clone());
     let (send, receive) = crossbeam_channel::unbounded();
     let _stream = Subscription::start(client, send)?;
+    // Resolve this pane once; subsequent tab changes come from the snapshot stream.
+    let window = std::env::var("REX_BLOCK").ok().and_then(|block| {
+        let described = rex
+            .api(
+                "session.describe_block",
+                Some(session),
+                json!({"block_id":block}),
+            )
+            .ok()?;
+        described["block"]["window_id"].as_str().map(str::to_owned)
+    });
     let colors = palette();
     let mut snapshot = json!({"connected":false,"agents":[]});
     let (mut offset, mut help, mut error) = (0usize, false, String::new());
@@ -396,6 +478,7 @@ pub fn run_sidebar(
     let mut old_selected = Value::Null;
     let mut dirty = true;
     let mut hits = BTreeMap::new();
+    let mut pulse = Pulse::default();
     while !signals.stopped.load(Ordering::Acquire) {
         for event in receive.try_iter() {
             snapshot = scope_snapshot(event, Some(session));
@@ -403,6 +486,11 @@ pub fn run_sidebar(
         }
         let size = terminal::size()?;
         let resized = old_size != Some(size);
+        if resized {
+            if let Some(graphics) = &mut graphics {
+                graphics.resize();
+            }
+        }
         dirty |= resized;
         old_size = Some(size);
         let entries = agents(&snapshot);
@@ -419,22 +507,50 @@ pub fn run_sidebar(
             }
         }
         old_selected = snapshot["selected"].clone();
+        let active = snapshot["active_windows"][session].as_str();
+        let foreground = window
+            .as_deref()
+            .zip(active)
+            .is_none_or(|(ours, active)| ours == active);
+        let rows = card_rows(size.1.into(), snapshot["connected"] == true, &error);
+        let animate = foreground
+            && !help
+            && size.0 >= 2
+            && snapshot["connected"] == true
+            && entries
+                .iter()
+                .skip(offset)
+                .take(rows.div_ceil(3))
+                .any(|agent| agent.state == State::Working);
+        dirty |= pulse.update(Instant::now(), animate);
         if dirty {
-            let (frame, new_hits) = render(
-                &snapshot,
-                &colors,
-                RenderOptions {
-                    width: size.0.into(),
-                    height: size.1.into(),
-                    offset,
-                    help,
-                    error: &error,
-                    bindings: &bindings,
-                },
-            );
+            let options = RenderOptions {
+                width: size.0.into(),
+                height: size.1.into(),
+                offset,
+                help,
+                error: &error,
+                bindings: &bindings,
+            };
+            let (frame, new_hits) = render_rows(&snapshot, &colors, options, true, pulse.phase);
             hits = new_hits;
             let mut out = io::stdout().lock();
-            out.write_all(frame.as_bytes())?;
+            if let Some(graphics) = &mut graphics {
+                graphics.paint(
+                    &mut out,
+                    (
+                        frame,
+                        || render_rows(&snapshot, &colors, options, false, 0).0,
+                        pulse.phase,
+                    ),
+                    size,
+                    &hits,
+                    text(&snapshot["selected"]),
+                    &colors,
+                )?;
+            } else {
+                out.write_all(frame.as_bytes())?;
+            }
             out.flush()?;
             dirty = false;
         }
@@ -443,6 +559,11 @@ pub fn run_sidebar(
         }
         let mut command = None;
         match event::read()? {
+            Event::Resize(..) => {
+                if let Some(graphics) = &mut graphics {
+                    graphics.resize();
+                }
+            }
             Event::Key(key) => match key_action(key) {
                 Action::Quit => break,
                 Action::Help => {
@@ -484,4 +605,50 @@ pub fn run_sidebar(
         dirty = true;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spinner_starts_pauses_and_resumes_at_the_first_dot() {
+        let now = Instant::now();
+        let mut pulse = Pulse::default();
+        assert!(!pulse.update(now, true));
+        assert!(!pulse.update(now + PULSE_INTERVAL / 2, true));
+        assert!(pulse.update(now + PULSE_INTERVAL, true));
+        assert_eq!(pulse.phase, 1);
+        assert!(pulse.update(now + PULSE_INTERVAL * 2, false));
+        assert!(!pulse.update(now + PULSE_INTERVAL * 3, false));
+        assert!(!pulse.update(now + PULSE_INTERVAL * 4, true));
+        assert_eq!(pulse.phase, 0);
+    }
+
+    #[test]
+    fn bitmap_has_no_underlying_ansi_selection() {
+        let snapshot = json!({"connected":true,"selected":"b","agents":[{
+            "session_id":"s","window_id":"w","block_id":"b","workspace":"Project",
+            "tab":"Task","process":"pi","state":"done"
+        }]});
+        let colors = palette();
+        let options = RenderOptions {
+            width: 24,
+            height: 3,
+            offset: 0,
+            help: false,
+            error: "",
+            bindings: &[],
+        };
+        let selected = color(&colors["selected"], true);
+        let (text, hits) = render(&snapshot, &colors, options);
+        let (underlay, graphics_hits) = render_rows(&snapshot, &colors, options, false, 0);
+        assert!(text.contains(&selected));
+        assert!(!underlay.contains(&selected));
+        assert!(!underlay.contains("Task"));
+        assert_eq!(
+            hits.keys().collect::<Vec<_>>(),
+            graphics_hits.keys().collect::<Vec<_>>()
+        );
+    }
 }

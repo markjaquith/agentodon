@@ -283,6 +283,120 @@ fn sidebar_sigterm_restores_terminal() {
     }
     pty.finish(&mut process);
 }
+#[cfg(target_os = "macos")]
+#[test]
+fn graphics_sidebar_replaces_text_and_redraws_on_pixel_only_resize() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let sandbox = Sandbox::new();
+    // Keep this resize test deterministic; the animation has separate tests.
+    let events = sandbox.directory.path().join("events");
+    let fixture = std::fs::read_to_string(&events).unwrap();
+    std::fs::write(events, fixture.replace("\"working\"", "\"idle\"")).unwrap();
+    let _service = sandbox.start();
+    let mut pty = Pty::new();
+    let resize = |pty: &Pty, ws_xpixel, ws_ypixel| {
+        let size = libc::winsize {
+            ws_col: 80,
+            ws_row: 24,
+            ws_xpixel,
+            ws_ypixel,
+        };
+        // SAFETY: this is a test-owned PTY and size is a valid winsize.
+        unsafe {
+            assert_eq!(
+                libc::ioctl(pty.slave.as_raw_fd(), libc::TIOCSWINSZ, &size),
+                0
+            );
+        }
+    };
+    let assert_png = |pty: &mut Pty, width: u32, cell_height: u32| {
+        pty.until("\x1b_Ga=T");
+        pty.until("\x1b[?2026l");
+        let text = String::from_utf8_lossy(&pty.captured);
+        let (_, upload) = text.split_once("\x1b_Ga=T,").unwrap();
+        let (args, payload) = upload.split_once(';').unwrap();
+        let rows: u32 = args
+            .split(',')
+            .find_map(|s| s.strip_prefix("r="))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let header = STANDARD.decode(&payload[..32]).unwrap();
+        assert_eq!(&header[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&header[16..20], &width.to_be_bytes());
+        assert_eq!(&header[20..24], &(rows * cell_height).to_be_bytes());
+        assert!(
+            !text.contains("Task"),
+            "Card text must not be drawn under the image"
+        );
+        let selected = agentodon::ui::color(&agentodon::ui::palette()["selected"], true);
+        assert!(
+            !text.contains(&selected),
+            "Terminal selection background must not be drawn under the image"
+        );
+    };
+    let mut process = pty.spawn(sandbox.command("ui").args([
+        "--session",
+        "s",
+        "--client",
+        &sandbox.client,
+        "--graphics",
+    ]));
+    pty.until("Task");
+    pty.settle();
+    let text = String::from_utf8_lossy(&pty.captured);
+    assert!(!text.contains("\x1b_Ga=T"));
+    pty.captured.clear();
+    resize(&pty, 1440, 1320);
+    assert_png(&mut pty, 1440, 55);
+    pty.settle();
+    pty.captured.clear();
+    resize(&pty, 1280, 1008); // 80 × 24 is unchanged.
+    assert_png(&mut pty, 1280, 42);
+    pty.settle();
+    pty.captured.clear();
+    pty.send(b"?");
+    pty.until("Click: focus agent");
+    pty.settle();
+    let help = String::from_utf8_lossy(&pty.captured);
+    assert!(help.contains("\x1b_Ga=d,d=I,i=1,q=2"));
+    assert!(!help.contains("\x1b_Ga=T"));
+    pty.captured.clear();
+    pty.send(b"\x1b");
+    assert_png(&mut pty, 1280, 42);
+    pty.send(b"\x1b[<0;4;1M\x1b[<0;4;1m");
+    pty.settle();
+    pty.send(b"\x03");
+    pty.finish(&mut process);
+    assert!(sandbox.calls().contains("session.focus_block"));
+}
+#[test]
+fn text_sidebar_pulses_without_rex_requests_and_pauses_for_help() {
+    let sandbox = Sandbox::new();
+    let _service = sandbox.start();
+    let mut pty = Pty::new();
+    let mut process =
+        pty.spawn(
+            sandbox
+                .command("ui")
+                .args(["--session", "s", "--client", &sandbox.client]),
+        );
+    pty.until("•··");
+    let calls = sandbox.calls();
+    pty.until("·•·");
+    pty.until("··•");
+    assert_eq!(sandbox.calls(), calls);
+    pty.send(b"?");
+    pty.until("Click: focus agent");
+    pty.settle();
+    pty.captured.clear();
+    thread::sleep(Duration::from_millis(550));
+    pty.drain();
+    assert!(pty.captured.is_empty(), "Help should not animate");
+    pty.send(b"\x03");
+    pty.finish(&mut process);
+}
 #[test]
 fn fzf_real_pty_supports_filter_editing_view_switching_and_cancellation() {
     let Ok(fzf) = agentodon::picker::discover_fzf() else {
