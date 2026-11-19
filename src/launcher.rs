@@ -1,6 +1,6 @@
 //! Serialized lifecycle operations. Startup snapshots are bounded; steady state is events only.
 use crate::{
-    assets, control,
+    assets, control, coordination,
     model::{array, text},
     process,
     service::require_session,
@@ -140,9 +140,114 @@ pub fn start(
     replace: Option<&str>,
     width: Option<f64>,
 ) -> Result<Value> {
+    retire_legacy(rex, client)?;
+    let _session_lock = coordination::lock(session)?;
     let _lock = state::lifecycle_lock(client)?;
+    coordination::suspend(session, false)?;
     let catalog = sidebars::configured(rex, client)?;
-    attach(rex, session, client, replace, width, &catalog)
+    coordinated_attach(rex, session, client, replace, width, &catalog)
+}
+
+/// Called only in response to Rex events. Explicit stop/shutdown must not be
+/// undone by the controller's own disconnection event.
+pub fn autostart(rex: &Rex, session: &str, client: &str) -> Result<Value> {
+    let _session_lock = coordination::lock(session)?;
+    if coordination::suspended(session)? {
+        return Ok(json!({"session_id":session,"suspended":true}));
+    }
+    let _lock = state::lifecycle_lock(client)?;
+    let catalog = if coordination::recover(session)?.is_some() {
+        Sidebars::load(session)?.catalog
+    } else {
+        sidebars::configured(rex, client)?
+    };
+    coordinated_attach(rex, session, client, None, None, &catalog)
+}
+
+fn coordinated_attach(
+    rex: &Rex,
+    session: &str,
+    client: &str,
+    replace: Option<&str>,
+    width: Option<f64>,
+    catalog: &Catalog,
+) -> Result<Value> {
+    let previous = coordination::recover(session)?;
+    if let Some(owner) = &previous {
+        if owner.client != client && owner.alive(session) && owner.attached(rex, session)? {
+            ensure!(
+                inspect(&owner.client).is_some_and(|v| v["coordination_api"] == 1),
+                "Restart Agentodon to enable multi-device coordination"
+            );
+            ensure!(
+                replace.is_none() && width.is_none(),
+                "This session is coordinated by {}; change its shared layout there",
+                owner.client
+            );
+            // The first device's catalog wins. A follower may have different
+            // defaults, but it must never replace another device's custom bars.
+            let registry = state::load_registry(&owner.client)?;
+            let shared = registry["sessions"][session].clone();
+            let shared_catalog = shared
+                .get("catalog")
+                .context("Missing coordinator catalog")?;
+            let (active, mut child) = boot_service(session, client)?;
+            ensure!(
+                active["coordination_api"] == 1,
+                "Restart Agentodon to enable multi-device coordination"
+            );
+            let result = control::request(
+                client,
+                json!({"command":"attach","session":session,"catalog":shared_catalog,"follower":true}),
+            );
+            if result.is_err() {
+                if let Some(child) = &mut child {
+                    process::terminate(child);
+                }
+            }
+            result?;
+            let mut registry = state::load_registry(client)?;
+            registry["sessions"][session] =
+                json!({"coordinator":owner.client,"catalog":shared_catalog});
+            state::save_registry(client, &registry)?;
+            let mut result = shared;
+            result["session_id"] = json!(session);
+            result["client_id"] = json!(client);
+            result["coordinator"] = json!(owner.client);
+            result["shared"] = json!(true);
+            return Ok(result);
+        }
+    }
+    let preserved;
+    let catalog = if previous.as_ref().is_some_and(|o| o.client != client) {
+        preserved = Sidebars::load(session)?.catalog;
+        &preserved
+    } else {
+        catalog
+    };
+    catalog.check_commands()?;
+    if let Some(active) = inspect(client) {
+        ensure!(
+            active["coordination_api"] == 1,
+            "Restart Agentodon to enable multi-device coordination"
+        );
+    }
+    if let Some(owner) = previous.as_ref().filter(|o| o.client != client) {
+        // Never let the old layout stream and its successor mutate Rex at
+        // once. Sidebar content is rebound below; work panes are untouched.
+        stop_process(Some(owner.layout_pid), session)?;
+    }
+    let result = attach(rex, session, client, replace, width, catalog)?;
+    coordination::save(
+        session,
+        Some(&coordination::Owner {
+            client: client.into(),
+            layout_pid: result["layout_pid"]
+                .as_u64()
+                .context("Missing layout PID")?,
+        }),
+    )?;
+    Ok(result)
 }
 fn attach(
     rex: &Rex,
@@ -153,7 +258,6 @@ fn attach(
     catalog: &Catalog,
 ) -> Result<Value> {
     catalog.check_commands()?;
-    retire_legacy(rex, client)?;
     let view = rex.api("session.view", Some(session), json!({}))?;
     ensure!(
         !array(&view["windows"]).is_empty(),
@@ -172,6 +276,10 @@ fn attach(
     let active = inspect(client);
     if let Some(active) = &active {
         ensure!(
+            active["coordination_api"] == 1,
+            "Restart Agentodon to enable multi-device coordination"
+        );
+        ensure!(
             active["sidebar_api"] == 1,
             "Restart Agentodon to use the sidebar API; the running service predates it"
         );
@@ -181,7 +289,8 @@ fn attach(
         .map(sidebars::parse_catalog)
         .transpose()?
         .unwrap_or_default();
-    let changed = previous_catalog != *catalog;
+    let handoff = coordination::owner(session)?.is_some_and(|o| o.client != client);
+    let changed = previous_catalog != *catalog || handoff;
     if let Some(active) = &active {
         if active["session_visibility"].get(session).is_some()
             && !changed
@@ -355,7 +464,6 @@ pub fn change_sidebar(
     id: Option<&str>,
     operation: Operation,
 ) -> Result<Value> {
-    let _lock = state::lifecycle_lock(client)?;
     let active = inspect(client);
     let session = session
         .map(str::to_owned)
@@ -368,8 +476,26 @@ pub fn change_sidebar(
             }
         })
         .context("Run inside the desired Rex window, or specify --session")?;
+    let _session_lock = coordination::lock(&session)?;
+    let _lock = state::lifecycle_lock(client)?;
+    if let Some(owner) = coordination::recover(&session)? {
+        if owner.client != client && owner.alive(&session) && owner.attached(rex, &session)? {
+            ensure!(
+                inspect(&owner.client).is_some_and(|v| v["coordination_api"] == 1),
+                "Restart Agentodon to enable multi-device coordination"
+            );
+            return control::request(
+                &owner.client,
+                json!({"command":operation.name(),"session":session,"sidebar":id}),
+            );
+        }
+    }
     let registry = state::load_registry(client)?;
-    let catalog = sidebars::configured(rex, client)?;
+    let catalog = if coordination::owner(&session)?.is_some() {
+        Sidebars::load(&session)?.catalog
+    } else {
+        sidebars::configured(rex, client)?
+    };
     catalog.get(id.unwrap_or(catalog.default_id()))?;
     if let Some(active) = &active {
         ensure!(
@@ -400,7 +526,8 @@ pub fn change_sidebar(
         });
     }
     if !running || previous != catalog {
-        attach(rex, &session, client, None, None, &catalog)?;
+        coordination::suspend(&session, false)?;
+        coordinated_attach(rex, &session, client, None, None, &catalog)?;
     }
     let operation = if !running && operation == Operation::Toggle {
         Operation::Show
@@ -464,12 +591,22 @@ fn detach(rex: &Rex, client: &str, registry: &mut Value, session: &str) -> Resul
     if registry["sessions"].get(session).is_none() {
         return Ok(());
     }
-    stop_process(
-        registry["sessions"][session]["layout_pid"].as_u64(),
-        session,
-    )?;
+    let owner = coordination::owner(session)?;
+    let owns_layout = owner.as_ref().is_none_or(|o| o.client == client)
+        && registry["sessions"][session].get("coordinator").is_none();
+    if owns_layout {
+        coordination::suspend(session, true)?;
+        stop_process(
+            registry["sessions"][session]["layout_pid"].as_u64(),
+            session,
+        )?;
+        coordination::save(session, None)?;
+    }
     let _ = control::request(client, json!({"command":"detach","session":session}));
-    if let Ok(view) = rex.api("session.view", Some(session), json!({})) {
+    if let Some(view) = owns_layout
+        .then(|| rex.api("session.view", Some(session), json!({})).ok())
+        .flatten()
+    {
         for block in sidebar_blocks(&view) {
             rex.api(
                 "block.close",
@@ -485,8 +622,7 @@ fn detach(rex: &Rex, client: &str, registry: &mut Value, session: &str) -> Resul
     state::save_registry(client, registry)
 }
 pub fn stop(rex: &Rex, client: &str, session: Option<&str>) -> Result<Value> {
-    let _lock = state::lifecycle_lock(client)?;
-    let mut registry = state::load_registry(client)?;
+    let registry = state::load_registry(client)?;
     let sessions = registry["sessions"]
         .as_object()
         .context("Invalid session registry")?;
@@ -503,6 +639,16 @@ pub fn stop(rex: &Rex, client: &str, session: Option<&str>) -> Result<Value> {
             }
         })
         .context("Run stop inside the desired Rex window, or specify --session")?;
+    let _session_lock = coordination::lock(&session)?;
+    let _lock = state::lifecycle_lock(client)?;
+    let mut registry = state::load_registry(client)?;
+    if let Some(owner) = coordination::owner(&session)? {
+        if owner.client != client {
+            let _owner_lock = state::lifecycle_lock(&owner.client)?;
+            let mut owner_registry = state::load_registry(&owner.client)?;
+            detach(rex, &owner.client, &mut owner_registry, &session)?;
+        }
+    }
     detach(rex, client, &mut registry, &session)?;
     Ok(json!({"session_id":session,"attached":false}))
 }
@@ -534,7 +680,15 @@ fn adopt_history(client: &str, legacy: &[String]) -> Result<()> {
 /// Rex app restart leaves pointing at an app that no longer exists.
 fn retire_legacy(rex: &Rex, client: &str) -> Result<()> {
     let legacy = state::legacy_clients(client)?;
+    let connected = if legacy.is_empty() {
+        Value::Null
+    } else {
+        rex.run(&["client", "ls", "--json"])?
+    };
     for id in &legacy {
+        if coordination::app_present(&connected, id) {
+            continue;
+        }
         shutdown_client(rex, id).with_context(|| format!("Retire Agentodon state for {id}"))?;
     }
     adopt_history(client, &legacy)
@@ -544,7 +698,7 @@ pub fn shutdown(rex: &Rex, client: &str) -> Result<Value> {
     shutdown_client(rex, client)
 }
 fn shutdown_client(rex: &Rex, client: &str) -> Result<Value> {
-    let _lock = state::lifecycle_lock(client)?;
+    let lock = state::lifecycle_lock(client)?;
     let mut registry = state::load_registry(client)?;
     if let Some(pickers) = registry["pickers"].as_object() {
         for (layer, picker) in pickers {
@@ -563,9 +717,14 @@ fn shutdown_client(rex: &Rex, client: &str) -> Result<Value> {
         .keys()
         .cloned()
         .collect();
+    drop(lock);
     for session in sessions {
+        let _session_lock = coordination::lock(&session)?;
+        let _lock = state::lifecycle_lock(client)?;
+        let mut registry = state::load_registry(client)?;
         detach(rex, client, &mut registry, &session)?;
     }
+    let _lock = state::lifecycle_lock(client)?;
     if inspect(client).is_some() {
         let _ = control::request(client, json!({"command":"quit"}));
         let deadline = Instant::now() + Duration::from_secs(5);

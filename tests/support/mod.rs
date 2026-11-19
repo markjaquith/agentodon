@@ -33,7 +33,9 @@ impl Sandbox {
             r#"#!/bin/sh
 printf '%s\n' "$*" >> "$AD_LOG"
 case "$1" in
-client) printf '{"clients":[{"client_id":"%s","info":{"kind":"app"}}]}\n' "$AD_CLIENT" ;;
+--autostart=false) cat "$AD_AUTO_EVENTS" ;;
+ client)
+  if [ -f "$AD_CLIENTS" ]; then cat "$AD_CLIENTS"; else printf '{"clients":[{"client_id":"%s","info":{"kind":"app"}}]}\n' "$AD_CLIENT"; fi ;;
 do)
  if [ "$2" = -s ]; then
   : > "$AD_LAYOUT_STARTED"
@@ -43,7 +45,9 @@ do)
   cat "$AD_EVENTS"; exec sleep 60
  fi ;;
 -C)
- if [ "$4" = agentodon_sidebar_config ]; then
+ if [ "$4" = agentodon_autostart_config ]; then
+  printf '%s\n' '{"enabled":true}'
+ elif [ "$4" = agentodon_sidebar_config ]; then
   if [ -f "$AD_CATALOG" ]; then cat "$AD_CATALOG"; else printf '%s\n' '{"bars":[{"id":"agents","title":"Agents","kind":"agents","visible":true}]}'; fi
  else printf '%s\n' '{"bindings":[{"keys":["cmd+shift+b"],"action":"agents_toggle"}]}'
  fi ;;
@@ -52,7 +56,9 @@ api)
  for part in "$@"; do
   case "$part" in session.*|block.close) method="$part" ;; esac
  done
- case "$method" in
+  case "$method" in
+  session.list_clients)
+   if [ -f "$AD_CLIENTS" ]; then cat "$AD_CLIENTS"; else printf '{"clients":[{"client_id":"%s","info":{"kind":"app"}}]}\n' "$AD_CLIENT"; fi ;;
  session.view)
   if [ -f "$AD_LAYOUT_STARTED" ]; then cat "$AD_SIDEBAR_VIEW"; else cat "$AD_VIEW"; fi ;;
  session.new_layer) printf '%s\n' '{"layer_id":"popup","block_ids":["picker"],"revision":2}' ;;
@@ -114,8 +120,10 @@ esac
                 self.directory.path().join("state/agentodon"),
             )
             .env("AD_CLIENT", &self.client)
+            .env("AD_CLIENTS", self.directory.path().join("clients"))
             .env("AD_LOG", self.directory.path().join("calls"))
             .env("AD_EVENTS", self.directory.path().join("events"))
+            .env("AD_AUTO_EVENTS", self.directory.path().join("auto-events"))
             .env("AD_VIEW", self.directory.path().join("view"))
             .env("AD_CWD", self.directory.path())
             .env("AD_CATALOG", self.directory.path().join("catalog"))

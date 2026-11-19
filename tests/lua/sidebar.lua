@@ -247,6 +247,10 @@ rex = {
 		end,
 	},
 	call = function(method, options)
+		if method == "client.set_label" then
+			assert(options.label == "agentodon-layout:" .. rex.session_id)
+			return {}
+		end
 		assert(method == "block.close")
 		for _, w in ipairs(windows) do
 			local layer = w.layers[1]

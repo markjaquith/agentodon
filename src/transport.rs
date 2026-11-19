@@ -80,16 +80,18 @@ impl Rex {
         let live = self
             .run(&["client", "ls", "--json"])
             .ok()
-            .and_then(|clients| {
+            .map(|clients| {
                 array(&clients["clients"])
                     .iter()
-                    .find(|c| {
+                    .filter(|c| {
                         c["info"]["kind"] == "app"
                             && connected(c)
                             && (c["info"]["label"] == client || c["client_id"] == client)
                     })
                     .map(|c| text(&c["client_id"]).to_owned())
+                    .collect::<Vec<_>>()
             })
+            .and_then(|matches| (matches.len() == 1).then(|| matches[0].clone()))
             .filter(|id| id != client);
         match live {
             Some(id) => run(&id),
@@ -114,6 +116,16 @@ impl Rex {
         )?;
         Ok(())
     }
+    /// PTY input carries no Rex client identity. Only infer a device when exactly
+    /// one app is attached; block ownership describes sizing, not input origin.
+    pub fn input_client(&self, session: &str) -> Result<String> {
+        let clients = self.api("session.list_clients", Some(session), json!({}))?;
+        resolve_client(&clients["clients"], None).map_err(|_| {
+            anyhow::anyhow!(
+                "Shared sidebar: use Cmd-O or Option-J/K on your device; terminal input cannot identify the device"
+            )
+        })
+    }
 }
 fn connected(client: &Value) -> bool {
     client["connection_state"]
@@ -136,7 +148,12 @@ pub fn resolve_client(clients: &Value, target: Option<&str>) -> Result<String> {
         .collect();
     ensure!(apps.len() == 1, "Choose a unique Rex app with --client");
     let label = text(&apps[0]["info"]["label"]);
-    Ok(if label.is_empty() {
+    let unique = array(clients)
+        .iter()
+        .filter(|c| c["info"]["kind"] == "app" && connected(c) && c["info"]["label"] == label)
+        .count()
+        == 1;
+    Ok(if label.is_empty() || !unique {
         text(&apps[0]["client_id"])
     } else {
         label

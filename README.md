@@ -28,7 +28,7 @@ this repository. The installed executable embeds its Lua resources and does not
 require Python or a separate C helper.
 
 On macOS, `setup` also installs a login service that starts Agentodon when the
-local Rex app attaches to a session, including after a reboot. It restores saved
+local or authenticated remote macOS Rex app attaches to a session, including after a reboot. It restores saved
 sidebar visibility and sizes without switching tabs or taking focus. Hidden
 sidebars stay hidden. The service takes a startup snapshot and then listens for
 events; it does not poll Rex. `setup --no-reload` only writes the Rex integration
@@ -55,6 +55,54 @@ Attention, Working, and All; type to filter; Enter to focus; Esc to cancel.
 A solid green dot means a completed agent you haven't viewed yet. A hollow green
 dot means idle or already viewed. Three pulsing dots mean the agent is working.
 Status reporting depends on the agent's Rex integration.
+
+### Connected devices
+
+Devices viewing the same Rex session share **one sidebar layout controller**.
+Other devices join that controller instead of creating competing sidebars.
+Visibility, sidebar definitions, and sizes are shared; the first device's
+configuration remains authoritative until it is deliberately reconfigured.
+Completion/viewed history and navigation tracking remain per app.
+
+Shortcuts and switchers target the app that invoked them. Rex layouts, pane
+focus, and floating picker terminals are still session-wide—not private device
+overlays. Agentodon never reuses another app's picker. Shared sidebar terminal
+input has no device identity: when multiple apps are attached, click/keyboard
+navigation in the sidebar displays a message instead of guessing a device.
+Use the agent switcher or navigation shortcuts on your device instead.
+
+When the coordinating app disconnects, a remaining enabled macOS app takes over.
+Controller exits also trigger recovery. Handoff keeps the saved catalog,
+visibility, and sizes; only Agentodon sidebar content is rebound, never work
+panes. Reconnecting devices join the current coordinator without taking it back.
+All reconciliation is event-driven, with bounded startup retries, not polling.
+If no enabled app remains, there is no handoff until one attaches.
+
+Agentodon runs on the **macOS Rex server host**, where the Rex configuration,
+session locks, and state directory live. Connected Macs do not need to share
+their home directories or synchronize state. Install on each Rex server you
+use; separate servers remain independent. On a host, use the same state
+directory for all Agentodon commands. Remote autostart accepts authenticated,
+untagged Tailscale macOS app connections; anonymous connections and other local
+users are not automatically started.
+
+`agentodon stop` stops the session's shared sidebar and suspends its autostart
+until an explicit `start`, `show`, or `toggle`. Shutting down a follower app's
+tracker leaves the shared sidebar alone; shutting down its coordinator stops
+that session's sidebar too.
+
+After upgrading from an older version, restart Agentodon once before enabling
+coordination. Existing trackers are version-checked rather than silently
+mixed with the new protocol; existing controllers are discovered rather than
+duplicated:
+
+```sh
+agentodon shutdown
+agentodon setup
+agentodon start
+```
+
+Run `start` in each session you want to resume. Work panes stay running.
 
 ## Configure
 

@@ -462,6 +462,10 @@ fn picker_floating_layout_is_registered_and_reused_without_sidebar_attachment() 
     let mut view = sandbox.view();
     view["windows"][0]["layers"].as_array_mut().unwrap().push(json!({"kind":"floating","layer_id":"popup","blocks":[{"block_id":"picker","label":"Agents"}]}));
     sandbox.set_view(&view);
+    fs::write(
+        sandbox.directory.path().join(format!("state/agentodon/{}.json", sandbox.client)),
+        json!({"client_id":sandbox.client,"sessions":{},"pickers":{"popup":{"session_id":"s","block_id":"picker","revision":1}}}).to_string(),
+    ).unwrap();
     let result = sandbox
         .command("picker")
         .args(["--session", "s", "--client", &sandbox.client])

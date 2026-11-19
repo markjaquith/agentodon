@@ -1,6 +1,7 @@
 //! One shared agent model and event feed per Rex app, independent of terminal panes.
 use crate::{
-    control::{Server, Subscription},
+    control::{self, Server, Subscription},
+    coordination,
     model::{Model, array, text},
     sidebars::{self, Operation, Sidebars},
     signals::Signals,
@@ -83,7 +84,9 @@ impl Service {
                     self.visibilities.insert(sid.into(), Sidebars::load(sid)?);
                 }
                 if let Some(catalog) = catalog {
-                    self.visibilities.get_mut(sid).unwrap().configure(catalog)?;
+                    if command["follower"] != true {
+                        self.visibilities.get_mut(sid).unwrap().configure(catalog)?;
+                    }
                 }
                 self.command(&json!({"command":"inspect","session":sid}))
             }
@@ -94,12 +97,23 @@ impl Service {
                 Ok(json!({"session_id":session,"attached":false}))
             }
             "inspect" => {
+                // Followers share durable visibility/catalog state, not an
+                // independently writable copy. This read performs no Rex RPC.
+                for (sid, bars) in &mut self.visibilities {
+                    if coordination::owner(sid)?.is_some_and(|o| o.client != self.client) {
+                        *bars = Sidebars::load(sid)?;
+                    }
+                }
                 let mut result = self.model.snapshot(session);
                 let sid = session.unwrap_or(&self.session);
                 result["session_id"] = json!(sid);
                 result["sidebar_api"] = json!(1);
                 result["sidebar_font_scales"] = json!(self.font_scales);
+                result["coordination_api"] = json!(1);
                 result["pid"] = json!(std::process::id());
+                result["coordinator"] = coordination::owner(sid)?
+                    .map(|o| json!(o.client))
+                    .unwrap_or(Value::Null);
                 result["visible"] = json!(self.visibilities.get(sid).map(|v| v.default_visible()));
                 result["sidebars"] = self
                     .visibilities
@@ -162,6 +176,11 @@ impl Service {
                         }
                     })
                     .context("Run inside the desired Rex window, or specify --session")?;
+                if let Some(owner) = coordination::owner(&sid)? {
+                    if owner.client != self.client {
+                        return control::request(&owner.client, command.clone());
+                    }
+                }
                 let visibility = self
                     .visibilities
                     .get_mut(&sid)
@@ -186,7 +205,8 @@ impl Service {
                 }
                 if let Some(agent) = &agent {
                     self.leave_tab(agent);
-                    self.rex.focus(agent, &self.client)?;
+                    self.rex
+                        .focus(agent, command["client"].as_str().unwrap_or(&self.client))?;
                     self.model.view_agent(&agent.session_id, &agent.block_id);
                 }
                 Ok(json!({"block_id":agent.map(|a| a.block_id)}))
@@ -200,7 +220,8 @@ impl Service {
                     .find(|a| command["block"] == a.block_id)
                     .context("Agent no longer exists")?;
                 self.leave_tab(&agent);
-                self.rex.focus(&agent, &self.client)?;
+                self.rex
+                    .focus(&agent, command["client"].as_str().unwrap_or(&self.client))?;
                 self.model.view_agent(sid, &agent.block_id);
                 Ok(json!({"block_id":agent.block_id}))
             }

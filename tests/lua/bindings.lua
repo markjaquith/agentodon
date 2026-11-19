@@ -16,6 +16,26 @@ local module = assert(loadfile(arg[1]))({module = true, binary = "/configured/ag
 ]====]
 local cases = {
 	[====[
+-- Presses in one device must not cancel navigation in another device.
+module.setup()
+local calls, focused = 0, {}
+rex.exec = function()
+	calls = calls + 1
+	local call = calls
+	if call == 1 then
+		actions.agents_next.run({session_id = "s", client_id = "client:b"})
+	end
+	return {ok = true, stdout = tostring(call)}
+end
+rex.json = {decode = function(value)
+	return {session_id = "s", window_id = "w", block_id = value}
+end}
+rex.session = {focus_block = function(args) focused[#focused + 1] = args.block_id; return {} end}
+rex.client = {queue = function() end}
+actions.agents_next.run({session_id = "s", client_id = "client:a"})
+assert(#focused == 2 and focused[1] == "2" and focused[2] == "1")
+]====],
+	[====[
 local invalid = {false, {key = {}}, {keys = true}, {keys = {toogle = "cmd+b"}},
 	{keys = {next = 42}}, {keys = {toggle = ""}}, {keys = {previous = "   "}}}
 for _, options in ipairs(invalid) do
@@ -141,14 +161,14 @@ rex.exec = function() error("the fast path must not launch a process") end
 local created
 rex.call = function(method, args)
 	if method == "target.resolve" then
-		assert(args.queries[1] == "")
-		return {results = {{status = "resolved", target = {kind = "client", client_id = "client:app", label = "Mac"}}}}
+		assert(args.queries[1] == "client:live" or args.queries[1] == "client:other")
+		return {results = {{status = "resolved", target = {kind = "client", client_id = args.queries[1], label = "Mac"}}}}
 	end
 	assert(method == "session.new_layer")
 	created = args
 	return {layer_id = "popup", block_ids = {"picker"}}
 end
-rex.session = {view = function(args)
+rex.session = {list_clients = function() return {clients = {{info = {kind = "app"}}}} end, view = function(args)
 	assert(args.session_id == "session")
 	return {active_window_id = "w2", windows = {
 		{window_id = "w1", layers = {{kind = "tiled", blocks = {{block_id = "other", creator_name = "com.superlogical.terminal"}}}}},
@@ -169,27 +189,34 @@ end}
 assert(actions.agents_choose.run({session_id = "session", client_id = "client:live", block_id = "pane"}).layer_id == "popup")
 assert(created.window_id == "w2" and created.focus == true)
 local command = created.layout.block.options.command
-assert(table.concat(command, " ") == "/configured/agentodon picker-ui --session session --client Mac --window w2 --fzf /bin/fzf")
+assert(table.concat(command, " ") == "/configured/agentodon picker-ui --session session --client client:live --window w2 --fzf /bin/fzf")
 assert(created.layout.block.options.cwd == "/work")
 -- Two work terminals (the sidebar is excluded) in a 200x40 window.
 local bounds = created.bounds
 assert(math.abs(bounds[3] - 60 / 200) < 1e-9 and math.abs(bounds[4] - 11 / 40) < 1e-9)
--- An open picker is raised instead of duplicated.
+-- An open picker must be checked against the caller's registry, not adopted.
 local base = rex.session.view
 rex.session.view = function(args)
 	local view = base(args)
 	table.insert(view.windows[2].layers, {kind = "floating", layer_id = "open", blocks = {{block_id = "existing", label = "Agents"}}})
 	return view
 end
-local raised, focused
-rex.call = function(method, args)
-	assert(method == "session.raise_layer")
-	raised = args.layer_id
-	return {}
+rex.exec = function(argv)
+	assert(argv[2] == "queue-picker" and argv[6] == "client:live")
+	return {ok = true, stdout = "queued"}
 end
-rex.session.focus_block = function(args) focused = args.block_id; return {} end
-assert(actions.agents_choose.run({session_id = "session", client_id = "client:live", block_id = "pane"}).existing)
-assert(raised == "open" and focused == "existing")
+rex.json = {decode = function() return {queued = true} end}
+assert(actions.agents_choose.run({session_id = "session", client_id = "client:live", block_id = "pane"}).queued)
+-- With two devices, the registry-aware launcher must select this caller's picker.
+rex.session.list_clients = function()
+	return {clients = {{info = {kind = "app"}}, {info = {kind = "app"}}}}
+end
+rex.exec = function(argv)
+	assert(argv[2] == "queue-picker" and argv[6] == "client:other")
+	return {ok = true, stdout = "queued"}
+end
+rex.json = {decode = function() return {queued = true} end}
+assert(actions.agents_choose.run({session_id = "session", client_id = "client:other"}).queued)
 ]====],
 	[====[
 module.setup()

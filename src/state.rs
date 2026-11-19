@@ -123,6 +123,11 @@ pub fn legacy_clients(current: &str) -> Result<Vec<String>> {
         let Ok(registry) = read_json(&path) else {
             continue;
         };
+        // Modern unlabeled apps deliberately keep their live client ID. A
+        // disconnected device is not necessarily an obsolete installation.
+        if registry["coordination_api"] == 1 {
+            continue;
+        }
         let client = crate::model::text(&registry["client_id"]);
         if client.starts_with("client:") && client != current {
             clients.push(client.to_owned());
@@ -153,7 +158,9 @@ pub fn load_registry(client: &str) -> Result<Value> {
     Ok(value)
 }
 pub fn save_registry(client: &str, value: &Value) -> Result<()> {
-    write_json(&registry_path(client)?, value)
+    let mut value = value.clone();
+    value["coordination_api"] = json!(1);
+    write_json(&registry_path(client)?, &value)
 }
 pub struct Lock(File);
 impl Lock {

@@ -717,7 +717,17 @@ pub fn run_sidebar(
         }
         if let Some(mut command) = command {
             command["session"] = json!(session);
-            match control::request(client, command) {
+            let result = if command["command"] == "font-scale" {
+                // Font controls change shared sidebar content; they do not
+                // navigate an app and need no input-device inference.
+                control::request(client, command)
+            } else {
+                rex.input_client(session).and_then(|target| {
+                    command["client"] = json!(target);
+                    control::request(client, command)
+                })
+            };
+            match result {
                 Ok(_) => error.clear(),
                 Err(e) => error = clean(&e.to_string()),
             }

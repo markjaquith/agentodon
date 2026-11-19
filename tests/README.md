@@ -19,6 +19,11 @@ skip when their optional executable is unavailable.
   command execution, individual controls, and focus restoration when hiding.
 - `terminal.rs`: real PTYs for mouse/keyboard behavior, readline filtering, fzf
   view changes, Ctrl-C, SIGTERM, and terminal restoration.
+- `coordination.rs`: simultaneous-device election, visibility forwarding,
+  app-targeted navigation, ownership handoff, follower shutdown, preserved
+  catalog/visibility/width, and picker/duplicate-label isolation. Lua tests
+  exercise topology and controller-exit events; PTY tests reject ambiguous
+  multi-device sidebar input.
 
 The old Python live scripts are replaced by an explicit, ignored Rust smoke test:
 

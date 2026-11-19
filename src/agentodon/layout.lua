@@ -7,6 +7,8 @@ local directory = assert(source:match("^(.*)/"))
 local sidebar = assert(loadfile(directory .. "/sidebar.lua"))()
 local binary = assert(rex.args.binary)
 local client = assert(rex.args.client)
+-- Publish only our controller identity, never take ownership of work terminals.
+assert(rex.call("client.set_label", { label = "agentodon-layout:" .. rex.session_id }))
 
 if rex.args.config then
 	local file = assert(io.open(rex.args.config, "r"))

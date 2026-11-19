@@ -481,6 +481,9 @@ pub fn open_picker(
         for b in array(&layer["blocks"]) {
             if layer["kind"] == "floating" && picker_label(&b["label"]) {
                 let mut registry = state::load_registry(client)?;
+                if registry["pickers"][text(&layer["layer_id"])]["block_id"] != b["block_id"] {
+                    continue;
+                }
                 registry["service_pid"] = active["pid"].clone();
                 if !registry["pickers"].is_object() {
                     registry["pickers"] = json!({});

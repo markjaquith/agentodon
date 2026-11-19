@@ -16,10 +16,11 @@ local function navigate(command)
 		local argv = { binary, "resolve-" .. command }
 		assert(ctx.session_id, "Choose a Rex session for agent navigation")
 		local sid = ctx.session_id
-		local generation = (navigations[sid] or 0) + 1
-		navigations[sid] = generation
+		local key = sid .. "/" .. (ctx.client_id or "")
+		local generation = (navigations[key] or 0) + 1
+		navigations[key] = generation
 		local function current()
-			return navigations[sid] == generation
+			return navigations[key] == generation
 		end
 		argv[#argv + 1] = "--session"
 		argv[#argv + 1] = ctx.session_id
@@ -95,20 +96,18 @@ local terminal = "com.superlogical.terminal"
 local picker_labels = { ["Agents"] = true, ["Agentodon picker"] = true }
 local sidebar_labels =
 	{ ["Sidebar"] = true, ["Sidebar slot"] = true, ["Agents sidebar"] = true, ["Agents"] = true }
--- The app's stable identity (see transport::Rex::client). An empty query names the app
--- running this script, even when another client, such as `rex do`, invoked the action.
-local app
-local function app_key()
-	if not app then
-		local resolved = rex.call("target.resolve", { kinds = { "client" }, queries = { "" } })
-		local match = type(resolved) == "table" and resolved.results and resolved.results[1]
-		local target = match and match.status == "resolved" and match.target
-		if target then
-			app = (type(target.label) == "string" and target.label ~= "") and target.label
-				or target.client_id
-		end
+-- Resolve the caller each time: configuration callbacks are shared by devices.
+-- An empty query names the invoking app when there is no explicit context ID.
+local function app_key(ctx)
+	local resolved =
+		rex.call("target.resolve", { kinds = { "client" }, queries = { ctx.client_id or "" } })
+	local match = type(resolved) == "table" and resolved.results and resolved.results[1]
+	local target = match and match.status == "resolved" and match.target
+	if target then
+		-- Keep the live ID in argv. Rust resolves a stable label only when
+		-- it is unique among connected apps.
+		return target.client_id
 	end
-	return app
 end
 local function cached_fzf()
 	if not config.state then
@@ -141,9 +140,23 @@ local function popup_bounds(count, columns, rows)
 end
 local function choose(ctx)
 	local fzf = ctx.session_id and cached_fzf()
-	local client = fzf and app_key()
+	local client = fzf and app_key(ctx)
 	if not client then
 		return queued("queue-picker")(ctx)
+	end
+	-- Floating terminal layers are shared. The Rust launcher knows which app
+	-- owns each registered picker; never adopt another device's switcher.
+	if ctx.session_id then
+		local clients = assert(rex.session.list_clients({ session_id = ctx.session_id }))
+		local count = 0
+		for _, client in ipairs(clients.clients or {}) do
+			if (client.info or {}).kind == "app" and client.connection_state ~= "lost" then
+				count = count + 1
+			end
+		end
+		if count > 1 then
+			return queued("queue-picker")(ctx)
+		end
 	end
 	local sid = ctx.session_id
 	local view = assert(rex.session.view({ session_id = sid }))
@@ -177,11 +190,9 @@ local function choose(ctx)
 	for _, layer in ipairs(window.layers or {}) do
 		for _, b in ipairs(layer.blocks or {}) do
 			if layer.kind == "floating" and picker_labels[b.label] then
-				assert(
-					rex.call("session.raise_layer", { session_id = sid, layer_id = layer.layer_id })
-				)
-				assert(rex.session.focus_block({ session_id = sid, block_id = b.block_id }))
-				return { layer_id = layer.layer_id, block_id = b.block_id, existing = true }
+				-- Even with only one app connected, this terminal may have
+				-- belonged to a device that just left.
+				return queued("queue-picker")(ctx)
 			end
 		end
 	end

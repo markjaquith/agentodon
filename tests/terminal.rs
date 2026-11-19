@@ -1,4 +1,5 @@
 mod support;
+use serde_json::json;
 use std::{
     fs::File,
     io::{Read, Write},
@@ -265,6 +266,49 @@ fn sidebar_real_pty_handles_navigation_help_mouse_and_restores_terminal() {
     assert!(captured.contains("\x1b[?1000l") && captured.contains("\x1b[?1049l"));
     assert!(sandbox.calls().contains("session.focus_block"));
 }
+#[test]
+fn shared_sidebar_never_guesses_which_device_sent_terminal_input() {
+    let sandbox = Sandbox::new();
+    let _service = sandbox.start();
+    let other = format!("{}-other", sandbox.client);
+    let clients = sandbox.directory.path().join("clients");
+    std::fs::write(
+        &clients,
+        json!({"clients":[
+            {"client_id":sandbox.client,"info":{"kind":"app"}},
+            {"client_id":other,"info":{"kind":"app"}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let mut pty = Pty::new();
+    let mut process =
+        pty.spawn(
+            sandbox
+                .command("ui")
+                .args(["--session", "s", "--client", &sandbox.client]),
+        );
+    pty.until("Task");
+    pty.send(b"\x1b[<0;4;1M\x1b[<0;4;1m");
+    pty.until("Shared sidebar:");
+    assert!(!sandbox.calls().contains("session.focus_block"));
+    assert!(!sandbox.calls().contains("session.select"));
+    // Once only one app remains, navigation targets it, not the app that
+    // originally launched this long-lived sidebar terminal.
+    std::fs::write(
+        clients,
+        json!({"clients":[{"client_id":other,"info":{"kind":"app"}}]}).to_string(),
+    )
+    .unwrap();
+    pty.send(b"\x0e");
+    thread::sleep(Duration::from_millis(100));
+    pty.send(b"\x03");
+    pty.finish(&mut process);
+    assert!(sandbox.calls().contains(&format!(
+        "-C {other} do session.select session_id=s window_id=w"
+    )));
+}
+
 #[test]
 fn sidebar_sigterm_restores_terminal() {
     let sandbox = Sandbox::new();

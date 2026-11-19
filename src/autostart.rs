@@ -140,6 +140,10 @@ pub fn run() -> Result<Value> {
                 attempts.clear();
                 continue;
             }
+            if let Some(session) = event["reset_session"].as_str() {
+                attempts.retain(|(_, sid), _| sid != session);
+                continue;
+            }
             let client = text(&event["client"]);
             let session = text(&event["session"]);
             if client.is_empty() || session.is_empty() {
@@ -167,7 +171,7 @@ fn start_session(rex: &Rex, session: &str, client: &str) -> Result<()> {
     let settings = rex.as_client(client, &["do", "agentodon_autostart_config", "--json"])?;
     if settings["enabled"] == true {
         let stable = rex.client(Some(client))?;
-        launcher::start(rex, session, &stable, None, None)?;
+        launcher::autostart(rex, session, &stable)?;
     }
     Ok(())
 }
