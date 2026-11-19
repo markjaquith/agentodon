@@ -118,6 +118,7 @@ fn navigation_service(agents: &[&str]) -> Service {
             path: "/not-used".into(),
         },
         navigation: BTreeMap::new(),
+        font_scales: BTreeMap::new(),
     }
 }
 
@@ -183,6 +184,7 @@ fn visibility_commands_do_not_change_the_agent_model_or_other_sessions() {
             path: "/not-used".into(),
         },
         navigation: BTreeMap::new(),
+        font_scales: BTreeMap::new(),
     };
     let before = service.model.snapshot(None);
     assert_eq!(

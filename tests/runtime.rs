@@ -5,6 +5,30 @@ use std::{fs, thread, time::Duration};
 use support::Sandbox;
 
 #[test]
+fn font_scale_is_shared_by_sidebar_id_and_survives_restart() {
+    let sandbox = Sandbox::new();
+    let service = sandbox.start();
+    let adjust = |sidebar, session, direction| {
+        control::request(
+            &sandbox.client,
+            json!({"command":"font-scale","sidebar":sidebar,"session":session,"direction":direction}),
+        )
+        .unwrap()["scale"]
+            .clone()
+    };
+    assert_eq!(adjust("agents", "s", "larger"), 110);
+    assert_eq!(adjust("agents", "other", "larger"), 120);
+    assert_eq!(adjust("compact", "s", "smaller"), 90);
+    drop(service);
+    let _service = sandbox.start();
+    let inspect = control::request(&sandbox.client, json!({"command":"inspect"})).unwrap();
+    assert_eq!(
+        inspect["sidebar_font_scales"],
+        json!({"agents":120,"compact":90})
+    );
+}
+
+#[test]
 fn service_and_cli_preserve_session_scope_without_api_polling() {
     let sandbox = Sandbox::new();
     let _service = sandbox.start();

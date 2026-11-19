@@ -43,7 +43,7 @@ impl Grid {
 
 pub(crate) struct Graphics {
     grid: Option<Grid>,
-    last_frame: Option<String>,
+    last_frame: Option<(String, u16)>,
     placed: bool,
 }
 impl Graphics {
@@ -63,23 +63,41 @@ impl Graphics {
         // A terminal can discard a placement on resize even at the same grid size.
         self.last_frame = None;
     }
+    pub(crate) fn can_render(&self, size: (u16, u16)) -> bool {
+        size.1 >= 2
+            && self
+                .grid
+                .is_some_and(|grid| grid.size == size && grid.pixels(size.1 - 1).is_some())
+    }
     pub(crate) fn paint(
         &mut self,
         out: &mut impl Write,
-        frames: (String, impl FnOnce() -> String, u8),
+        frames: (String, impl FnOnce() -> String, u8, u16),
         size: (u16, u16),
         hits: &BTreeMap<u16, Agent>,
         selected: &str,
         colors: &Palette,
     ) -> io::Result<()> {
-        let (frame, without_card_text, phase) = frames;
-        if self.last_frame.as_ref() == Some(&frame) {
+        let (frame, without_card_text, phase, scale) = frames;
+        if self
+            .last_frame
+            .as_ref()
+            .is_some_and(|(last, last_scale)| *last == frame && *last_scale == scale)
+        {
             return Ok(());
         }
         let overlay = self.grid.filter(|g| g.size == size).and_then(|grid| {
             let rows = *hits.last_key_value()?.0;
             let (width, height) = grid.pixels(rows)?;
-            let png = native::png(width, height, grid.cell.1, hits, selected, colors, phase)?;
+            let png = native::png(
+                width,
+                height,
+                grid.cell.1,
+                hits,
+                selected,
+                colors,
+                (phase, scale),
+            )?;
             Some((rows, png))
         });
         out.write_all(SYNC_START.as_bytes())?;
@@ -100,7 +118,7 @@ impl Graphics {
             transmit(out, size.0, rows, &png)?;
         }
         out.write_all(SYNC_END.as_bytes())?;
-        self.last_frame = Some(frame);
+        self.last_frame = Some((frame, scale));
         Ok(())
     }
 }
@@ -145,7 +163,7 @@ mod native {
         _: &BTreeMap<u16, Agent>,
         _: &str,
         _: &Palette,
-        _: u8,
+        _: (u8, u16),
     ) -> Option<Vec<u8>> {
         None
     }
@@ -183,6 +201,7 @@ mod native {
             width: u32,
             height: u32,
             row_height: u32,
+            font_scale: f64,
             cards: *const Card,
             count: usize,
             theme: *const Theme,
@@ -206,7 +225,7 @@ mod native {
         hits: &BTreeMap<u16, Agent>,
         selected: &str,
         colors: &Palette,
-        phase: u8,
+        (phase, scale): (u8, u16),
     ) -> Option<Vec<u8>> {
         let color = |key: &str| u32::from_str_radix(&colors[key][1..], 16).unwrap_or(0);
         let theme = Theme {
@@ -247,6 +266,7 @@ mod native {
                 width,
                 height,
                 row_height,
+                f64::from(scale) / 100.0,
                 cards.as_ptr(),
                 cards.len(),
                 &theme,
@@ -280,7 +300,7 @@ mod tests {
         )]);
         let colors = crate::ui::palette();
         let png = |hits: &BTreeMap<u16, Agent>, phase| {
-            native::png(300, 40, 40, hits, "b", &colors, phase).unwrap()
+            native::png(300, 40, 40, hits, "b", &colors, (phase, 100)).unwrap()
         };
         let a = png(&hits, 0);
         let b = png(&hits, 1);
@@ -288,6 +308,8 @@ mod tests {
         assert!(a != b && b != c && a != c);
         hits.get_mut(&1).unwrap().state = crate::model::State::Idle;
         assert_eq!(png(&hits, 0), png(&hits, 1));
+        let larger = native::png(300, 40, 40, &hits, "b", &colors, (0, 130)).unwrap();
+        assert_ne!(png(&hits, 0), larger);
     }
     #[test]
     fn pixel_only_resize_changes_image_dimensions_not_rows() {

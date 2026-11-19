@@ -1,4 +1,4 @@
-use agentodon::ui::{self, Action, RenderOptions};
+use agentodon::ui::{self, Action, RenderOptions, Resize};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 use unicode_width::UnicodeWidthStr;
@@ -15,6 +15,16 @@ fn keys_follow_terminal_conventions() {
         (KeyCode::Char('q'), KeyModifiers::NONE, Action::Ignore),
         (KeyCode::Esc, KeyModifiers::NONE, Action::Escape),
         (KeyCode::Char('?'), KeyModifiers::NONE, Action::Help),
+        (
+            KeyCode::Char('+'),
+            KeyModifiers::SHIFT,
+            Action::Resize(Resize::Larger),
+        ),
+        (
+            KeyCode::Char('-'),
+            KeyModifiers::NONE,
+            Action::Resize(Resize::Smaller),
+        ),
     ] {
         assert_eq!(ui::key_action(KeyEvent::new(code, modifiers)), action);
     }
@@ -31,6 +41,7 @@ fn render_has_matching_colors_titles_and_mouse_targets() {
             height: 2,
             offset: 0,
             help: false,
+            font_scale: None,
             error: "",
             bindings: &[],
         },
@@ -51,12 +62,14 @@ fn render_has_matching_colors_titles_and_mouse_targets() {
             height: 12,
             offset: 0,
             help: true,
+            font_scale: Some(100),
             error: "",
             bindings: &["cmd+shift+b: toggle sidebar".into()],
         },
     );
     assert!(hits.is_empty());
     assert!(frame.contains("cmd+shift+b"));
+    assert!(frame.contains("[-] [+]") && frame.contains("+/-: adjust font size"));
     assert!(!frame.contains("cmd+b"));
     let idle = json!({"connected":true,"selected":"b","agents":[{"session_id":"s","window_id":"w","block_id":"b","workspace":"Project","tab":"Task","process":"pi","state":"idle"}]});
     let (frame, _) = ui::render(
@@ -67,6 +80,7 @@ fn render_has_matching_colors_titles_and_mouse_targets() {
             height: 2,
             offset: 0,
             help: false,
+            font_scale: None,
             error: "",
             bindings: &[],
         },
@@ -86,6 +100,7 @@ fn unicode_clipping_empty_views_and_zero_dimensions_are_safe() {
                 height: 2,
                 offset: 0,
                 help: false,
+                font_scale: Some(100),
                 error: "",
                 bindings: &[],
             },

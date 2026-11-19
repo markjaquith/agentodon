@@ -50,6 +50,11 @@ text. The cards redraw on terminal resize, including pixel-size
 changes, without polling Rex. To try the renderer in a standalone pane without
 reconfiguring your sidebar, run `agentodon ui --graphics` inside Rex.
 
+The `[-]` and `[+]` footer buttons change card text size without resizing the
+pane. All graphics sidebars with the same ID in that Rex app update together,
+including across sessions, and remember the setting. The text renderer uses
+Rex's font size instead.
+
 When upgrading, the running Agentodon service must also be on a version that
 understands `renderer`. Building or installing does not restart it.
 

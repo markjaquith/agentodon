@@ -135,6 +135,11 @@ pub fn history_path(client: &str) -> Result<PathBuf> {
         .join("history")
         .join(format!("{}.json", key(client))))
 }
+pub fn font_scales_path(client: &str) -> Result<PathBuf> {
+    Ok(root()?
+        .join("font-scales")
+        .join(format!("{}.json", key(client))))
+}
 pub fn load_registry(client: &str) -> Result<Value> {
     let path = registry_path(client)?;
     let mut value = if path.exists() {

@@ -19,6 +19,8 @@ use std::{
 
 /// How long after a navigation a press may still report a pane the burst already left.
 pub const BURST: Duration = Duration::from_millis(1500);
+pub(crate) const DEFAULT_FONT_SCALE: u16 = 100;
+const FONT_SCALE_RANGE: std::ops::RangeInclusive<u16> = 60..=160;
 
 /// The latest navigation in a session and the panes it has left behind.
 pub struct Burst {
@@ -35,6 +37,7 @@ pub struct Service {
     pub client: String,
     pub rex: Rex,
     pub navigation: BTreeMap<String, Burst>,
+    pub font_scales: BTreeMap<String, u16>,
 }
 impl Service {
     pub fn new(rex: Rex, session: &str, client: &str, attach: bool) -> Result<Self> {
@@ -57,6 +60,13 @@ impl Service {
             client: client.into(),
             rex,
             navigation: BTreeMap::new(),
+            font_scales: state::read_json(&state::font_scales_path(client)?)
+                .ok()
+                .and_then(|value| serde_json::from_value::<BTreeMap<String, u16>>(value).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(id, scale)| sidebars::valid_id(id) && FONT_SCALE_RANGE.contains(scale))
+                .collect(),
         })
     }
     pub fn command(&mut self, command: &Value) -> Result<Value> {
@@ -88,6 +98,7 @@ impl Service {
                 let sid = session.unwrap_or(&self.session);
                 result["session_id"] = json!(sid);
                 result["sidebar_api"] = json!(1);
+                result["sidebar_font_scales"] = json!(self.font_scales);
                 result["pid"] = json!(std::process::id());
                 result["visible"] = json!(self.visibilities.get(sid).map(|v| v.default_visible()));
                 result["sidebars"] = self
@@ -108,6 +119,31 @@ impl Service {
                         .collect::<BTreeMap<_, _>>()
                 );
                 Ok(result)
+            }
+            "font-scale" => {
+                let sidebar = sidebars::target(command)
+                    .filter(|id| sidebars::valid_id(id))
+                    .context("A valid sidebar ID is required")?;
+                let step = match text(&command["direction"]) {
+                    "smaller" => -10,
+                    "larger" => 10,
+                    _ => bail!("Font scale direction must be smaller or larger"),
+                };
+                let current = self
+                    .font_scales
+                    .get(sidebar)
+                    .copied()
+                    .unwrap_or(DEFAULT_FONT_SCALE);
+                let scale = current
+                    .saturating_add_signed(step)
+                    .clamp(*FONT_SCALE_RANGE.start(), *FONT_SCALE_RANGE.end());
+                if scale != current {
+                    let mut next = self.font_scales.clone();
+                    next.insert(sidebar.into(), scale);
+                    state::write_json(&state::font_scales_path(&self.client)?, &json!(next))?;
+                    self.font_scales = next;
+                }
+                Ok(json!({"scale":scale}))
             }
             "toggle" | "show" | "hide" => {
                 if let Some(id) = command.get("sidebar").filter(|v| !v.is_null()) {

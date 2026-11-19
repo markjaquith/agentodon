@@ -354,6 +354,30 @@ fn graphics_sidebar_replaces_text_and_redraws_on_pixel_only_resize() {
     pty.captured.clear();
     resize(&pty, 1280, 1008); // 80 × 24 is unchanged.
     assert_png(&mut pty, 1280, 42);
+    pty.until("Text 100%");
+    let mut peer = Pty::new();
+    resize(&peer, 1280, 1008);
+    let mut peer_process = peer.spawn(sandbox.command("ui").args([
+        "--session",
+        "s",
+        "--client",
+        &sandbox.client,
+        "--graphics",
+    ]));
+    assert_png(&mut peer, 1280, 42);
+    let calls = sandbox.calls();
+    // The buttons are in the last row and separate from the card hit targets.
+    pty.send(b"\x1b[<0;6;24M\x1b[<0;6;24m");
+    pty.until("Text 110%");
+    peer.until("Text 110%");
+    pty.captured.clear();
+    peer.captured.clear();
+    peer.send(b"-");
+    peer.until("Text 100%");
+    pty.until("Text 100%");
+    assert_eq!(sandbox.calls(), calls);
+    peer.send(b"\x03");
+    peer.finish(&mut peer_process);
     pty.settle();
     pty.captured.clear();
     pty.send(b"?");

@@ -43,6 +43,12 @@ and does not install or change the login service.
 | Option-J / Option-K | Jump to the next / previous agent |
 | `?` in the sidebar  | Show keyboard help                |
 
+In Kitty graphics mode, click `[-]` or `[+]` at the bottom of the Agents pane
+to change the card text size, or press `-` or `+` while the pane has keyboard
+focus. The setting is saved and shared across sidebars with the same ID in the
+same Rex app. It does not change the pane size or the font in other terminals.
+In text mode, the sidebar uses Rex's terminal font size.
+
 Click an agent to focus it. In the switcher, use Tab / Shift-Tab to cycle
 Attention, Working, and All; type to filter; Enter to focus; Esc to cancel.
 

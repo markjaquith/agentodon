@@ -3,6 +3,7 @@ use crate::{
     control::{self, Subscription},
     graphics::Graphics,
     model::{Agent, State, array, clean, scope_snapshot, text},
+    service::DEFAULT_FONT_SCALE,
     sidebars::Renderer,
     signals::Signals,
     state,
@@ -136,6 +137,7 @@ pub struct RenderOptions<'a> {
     pub height: usize,
     pub offset: usize,
     pub help: bool,
+    pub font_scale: Option<u16>,
     pub error: &'a str,
     pub bindings: &'a [String],
 }
@@ -172,8 +174,53 @@ impl Pulse {
     }
 }
 
-fn card_rows(height: usize, connected: bool, error: &str) -> usize {
-    height.saturating_sub(usize::from(!connected || !error.is_empty()))
+#[derive(Clone, Copy)]
+struct FontFooter {
+    row: usize,
+    keys: &'static str,
+    button_width: usize,
+}
+impl FontFooter {
+    fn new(width: usize, height: usize, enabled: bool) -> Option<Self> {
+        (enabled && height > 0 && width >= 2).then(|| {
+            let (keys, button_width) = if width >= 7 {
+                ("[-] [+]", 3)
+            } else if width >= 3 {
+                ("- +", 1)
+            } else {
+                ("-+", 1)
+            };
+            Self {
+                row: height - 1,
+                keys,
+                button_width,
+            }
+        })
+    }
+    fn hit(self, column: usize, row: usize) -> Option<Resize> {
+        if row != self.row {
+            return None;
+        }
+        if column < self.button_width {
+            Some(Resize::Smaller)
+        } else if (self.keys.len() - self.button_width..self.keys.len()).contains(&column) {
+            Some(Resize::Larger)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resize {
+    Smaller,
+    Larger,
+}
+
+fn card_rows(height: usize, footer: Option<FontFooter>, connected: bool, error: &str) -> usize {
+    height.saturating_sub(
+        usize::from(footer.is_some()) + usize::from(!connected || !error.is_empty()),
+    )
 }
 
 fn render_rows(
@@ -188,19 +235,21 @@ fn render_rows(
         height,
         offset,
         help,
+        font_scale,
         error,
         bindings,
     } = options;
     let entries = agents(snapshot);
     let selected = text(&snapshot["selected"]);
-    let footer = if !error.is_empty() {
+    let footer = FontFooter::new(width, height, font_scale.is_some());
+    let status = if !error.is_empty() {
         error
     } else if snapshot["connected"] != true {
         "Rex disconnected · reconnecting"
     } else {
         ""
     };
-    let rows = card_rows(height, snapshot["connected"] == true, error);
+    let rows = card_rows(height, footer, snapshot["connected"] == true, error);
     let mut lines = Vec::new();
     let mut hits = BTreeMap::new();
     for row in 0..rows {
@@ -289,6 +338,9 @@ fn render_rows(
     if help {
         let mut help_lines: Vec<&str> = vec!["Agents", "Click: focus agent"];
         help_lines.extend(bindings.iter().map(String::as_str));
+        if font_scale.is_some() {
+            help_lines.push("+/-: adjust font size");
+        }
         help_lines.extend([
             "Agent actions: Rex palette",
             "j/k or Ctrl-N/P: navigate",
@@ -307,12 +359,30 @@ fn render_rows(
         }
         hits.clear();
     }
-    if height > 0 && !footer.is_empty() {
+    let status_row = height - usize::from(footer.is_some());
+    if status_row > 0 && !status.is_empty() {
         lines.push(format!(
-            "\x1b[{height};1H{}{}{}",
+            "\x1b[{status_row};1H{}{}{}",
             color(&colors["background"], true),
             color(&colors["muted"], false),
-            padded(footer, width)
+            padded(status, width)
+        ));
+    }
+    if let Some((footer, scale)) = footer.zip(font_scale) {
+        let label = format!(" Text {scale}%");
+        let label = if width >= footer.keys.len() + label.len() {
+            &label
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "\x1b[{height};1H{}{}{}{}{}{}",
+            color(&colors["background"], true),
+            color(&colors["text"], false),
+            footer.keys,
+            color(&colors["muted"], false),
+            label,
+            " ".repeat(width - footer.keys.len() - label.len()),
         ));
     }
     (
@@ -328,6 +398,7 @@ pub enum Action {
     Escape,
     Next,
     Previous,
+    Resize(Resize),
     Ignore,
 }
 pub fn key_action(key: KeyEvent) -> Action {
@@ -342,6 +413,13 @@ pub fn key_action(key: KeyEvent) -> Action {
         KeyCode::Down | KeyCode::Char('j') if !ctrl => Action::Next,
         KeyCode::Up | KeyCode::Char('k') if !ctrl => Action::Previous,
         KeyCode::Char('?') if !ctrl => Action::Help,
+        KeyCode::Char('+' | '-') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+            Action::Resize(if key.code == KeyCode::Char('+') {
+                Resize::Larger
+            } else {
+                Resize::Smaller
+            })
+        }
         KeyCode::Esc => Action::Escape,
         _ => Action::Ignore,
     }
@@ -442,6 +520,26 @@ pub fn run(rex: &Rex, session: &str, client: &str) -> Result<()> {
 pub fn run_titled(rex: &Rex, session: &str, client: &str, title: &str) -> Result<()> {
     run_sidebar(rex, session, client, "agents", title, Renderer::Text)
 }
+
+enum Click {
+    Agent(String),
+    Resize(Resize),
+}
+fn click_target(
+    hits: &BTreeMap<u16, Agent>,
+    footer: Option<FontFooter>,
+    column: u16,
+    row: u16,
+) -> Option<Click> {
+    footer
+        .and_then(|footer| footer.hit(column.into(), row.into()))
+        .map(Click::Resize)
+        .or_else(|| {
+            hits.get(&row.checked_add(1)?)
+                .map(|agent| Click::Agent(agent.block_id.clone()))
+        })
+}
+
 pub fn run_sidebar(
     rex: &Rex,
     session: &str,
@@ -473,7 +571,7 @@ pub fn run_sidebar(
     let mut snapshot = json!({"connected":false,"agents":[]});
     let (mut offset, mut help, mut error) = (0usize, false, String::new());
     let mut bindings = Vec::new();
-    let mut pressed: Option<Agent> = None;
+    let mut pressed = None;
     let mut old_size = None;
     let mut old_selected = Value::Null;
     let mut dirty = true;
@@ -487,6 +585,7 @@ pub fn run_sidebar(
         let size = terminal::size()?;
         let resized = old_size != Some(size);
         if resized {
+            pressed = None;
             if let Some(graphics) = &mut graphics {
                 graphics.resize();
             }
@@ -494,7 +593,17 @@ pub fn run_sidebar(
         dirty |= resized;
         old_size = Some(size);
         let entries = agents(&snapshot);
-        let visible = usize::from(size.1 / 3).max(1);
+        let scale = snapshot["sidebar_font_scales"][sidebar]
+            .as_u64()
+            .and_then(|scale| u16::try_from(scale).ok())
+            .unwrap_or(DEFAULT_FONT_SCALE);
+        let font_scale = graphics
+            .as_ref()
+            .filter(|graphics| graphics.can_render(size))
+            .map(|_| scale);
+        let footer = FontFooter::new(size.0.into(), size.1.into(), font_scale.is_some());
+        let rows = card_rows(size.1.into(), footer, snapshot["connected"] == true, &error);
+        let visible = (rows / 3 + usize::from(rows % 3 == 2)).max(1);
         offset = offset.min(entries.len().saturating_sub(visible));
         if snapshot["selected"] != old_selected || resized {
             if let Some(selected) = entries
@@ -512,7 +621,6 @@ pub fn run_sidebar(
             .as_deref()
             .zip(active)
             .is_none_or(|(ours, active)| ours == active);
-        let rows = card_rows(size.1.into(), snapshot["connected"] == true, &error);
         let animate = foreground
             && !help
             && size.0 >= 2
@@ -529,6 +637,7 @@ pub fn run_sidebar(
                 height: size.1.into(),
                 offset,
                 help,
+                font_scale,
                 error: &error,
                 bindings: &bindings,
             };
@@ -542,6 +651,7 @@ pub fn run_sidebar(
                         frame,
                         || render_rows(&snapshot, &colors, options, false, 0).0,
                         pulse.phase,
+                        scale,
                     ),
                     size,
                     &hits,
@@ -575,20 +685,30 @@ pub fn run_sidebar(
                 Action::Escape => help = false,
                 Action::Next if !help => command = Some(json!({"command":"next"})),
                 Action::Previous if !help => command = Some(json!({"command":"previous"})),
+                Action::Resize(direction) if font_scale.is_some() => {
+                    command = Some(font_command(sidebar, direction))
+                }
                 _ => {}
             },
             Event::Mouse(mouse) => match mouse.kind {
                 MouseEventKind::ScrollDown => offset = offset.saturating_add(1),
                 MouseEventKind::ScrollUp => offset = offset.saturating_sub(1),
                 MouseEventKind::Down(MouseButton::Left) => {
-                    pressed = hits.get(&(mouse.row + 1)).cloned()
+                    pressed = click_target(&hits, footer, mouse.column, mouse.row);
                 }
                 MouseEventKind::Up(MouseButton::Left) => {
-                    if let Some(target) = hits.get(&(mouse.row + 1)) {
-                        let target = pressed.take().unwrap_or_else(|| target.clone());
-                        if entries.iter().any(|a| a.block_id == target.block_id) {
-                            command = Some(json!({"command":"focus","block":target.block_id}));
+                    let target = click_target(&hits, footer, mouse.column, mouse.row);
+                    match (pressed.take(), target) {
+                        (Some(Click::Resize(start)), Some(Click::Resize(end))) if start == end => {
+                            command = Some(font_command(sidebar, end));
                         }
+                        (Some(Click::Agent(block)), Some(Click::Agent(_)))
+                        | (None, Some(Click::Agent(block)))
+                            if entries.iter().any(|a| a.block_id == block) =>
+                        {
+                            command = Some(json!({"command":"focus","block":block}));
+                        }
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -605,6 +725,13 @@ pub fn run_sidebar(
         dirty = true;
     }
     Ok(())
+}
+
+fn font_command(sidebar: &str, direction: Resize) -> Value {
+    json!({
+        "command":"font-scale", "sidebar":sidebar,
+        "direction":match direction { Resize::Smaller => "smaller", Resize::Larger => "larger" },
+    })
 }
 
 #[cfg(test)]
@@ -637,6 +764,7 @@ mod tests {
             height: 3,
             offset: 0,
             help: false,
+            font_scale: Some(100),
             error: "",
             bindings: &[],
         };
@@ -646,6 +774,7 @@ mod tests {
         assert!(text.contains(&selected));
         assert!(!underlay.contains(&selected));
         assert!(!underlay.contains("Task"));
+        assert!(underlay.contains("[-] [+]"));
         assert_eq!(
             hits.keys().collect::<Vec<_>>(),
             graphics_hits.keys().collect::<Vec<_>>()

@@ -59,7 +59,7 @@ static void label(CGContextRef ctx, const uint8_t *text, size_t len,
     CFRelease(line);
 }
 
-CFDataRef agentodon_card_png(uint32_t width, uint32_t height, uint32_t row_height,
+CFDataRef agentodon_card_png(uint32_t width, uint32_t height, uint32_t row_height, double font_scale,
                              const Card *cards, size_t count, const Theme *theme) {
     @autoreleasepool {
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -75,8 +75,8 @@ CFDataRef agentodon_card_png(uint32_t width, uint32_t height, uint32_t row_heigh
         CGFloat scale = row_height / 24.0;
         // Keep the font proportional to zoom, but leave enough room for the pane.
         scale = MIN(scale, width / 135.0);
-        NSFont *title = [NSFont systemFontOfSize:12 * scale weight:NSFontWeightSemibold];
-        NSFont *detail = [NSFont systemFontOfSize:11 * scale];
+        NSFont *title = [NSFont systemFontOfSize:12 * scale * font_scale weight:NSFontWeightSemibold];
+        NSFont *detail = [NSFont systemFontOfSize:11 * scale * font_scale];
         for (size_t i = 0; i < count; ++i) {
             Card c = cards[i];
             CGFloat y = c.row * row_height;
