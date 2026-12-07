@@ -1,5 +1,9 @@
 # Agentodon
 
+> [!WARNING]
+> Agentodon is highly experimental. It may change or break without notice, and
+> you probably should not use it.
+
 Your agent sidebar and switcher for Rex. See which coding agents are working or
 need your attention, and jump to their tabs and panes.
 
