@@ -25,7 +25,7 @@ agentodon setup
 `setup` configures and reloads Rex, preserving your existing settings. Add
 `~/.cargo/bin` to your PATH. Agentodon isn't published to crates.io; install from
 this repository. The installed executable embeds its Lua resources and does not
-require Python or a separate C helper.
+require a separate C helper.
 
 On macOS, `setup` also installs a login service that starts Agentodon when the
 local or authenticated remote macOS Rex app attaches to a session, including after a reboot. It restores saved
@@ -208,25 +208,6 @@ agentodon toggle --sidebar files
 Visibility and size are remembered per sidebar, per Rex session. Read the
 [sidebar API guide](docs/sidebars.md) for replacement/coexistence recipes, Lua
 handles, all four placements, lifecycle behavior, and how to apply configuration.
-
-### Migrating a running Python installation
-
-Build with `cargo build --release --locked`, install with Cargo, and run
-`~/.cargo/bin/agentodon setup`. Existing socket messages, completion history,
-visibility, widths, and Rex settings remain compatible. Setup does not restart
-your service or replace existing panes.
-
-The four small Python entrypoint files in `src/agentodon/` are migration bridges
-only: old absolute-path pane commands and old console entrypoints exec the Rust
-binary from `target/release` (or `AGENTODON_BINARY`). There is no Python runtime
-implementation. Keep the bridges and the built binary while old sessions still
-reference this checkout. A running Python tracker remains Python until you
-explicitly stop it; it is not hot-replaced during a build or installation.
-
-When ready, inspect the attached sessions, run `agentodon shutdown`, then run
-`agentodon start` in each session you want attached. This briefly removes
-Agentodon's bars/pickers, not your work panes. Confirm `command -v agentodon`
-points at the Cargo-installed binary before removing an old uv installation.
 
 ## License
 

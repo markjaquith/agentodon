@@ -382,7 +382,6 @@ fn sidebar_start_uses_the_rust_binary_reuses_its_controller_and_detaches_only_it
     let mut controller = Controller(pid);
     assert_eq!(first["sidebar"], "sidebar");
     assert!(sandbox.calls().contains("binary="));
-    assert!(!sandbox.calls().contains("python="));
     let second = sandbox
         .command("start")
         .args(["--session", "s", "--client", &sandbox.client])

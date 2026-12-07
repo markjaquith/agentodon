@@ -11,5 +11,4 @@ Standalone Rust executable with Rex Lua integration; macOS is the supported host
 - Do not add recurring Rex API polling; use snapshots followed by events.
 - Installation must preserve unrelated Rex config, symlinks, and backups.
 - Use rustfmt for Rust and tabs for Lua; run `cargo clippy --all-targets -- -D warnings`.
-- The four small Python entrypoint files are migration bridges for existing live sessions, not a second implementation. Do not add Python runtime logic.
 - No publishing, remote creation, or release without explicit authorization.
