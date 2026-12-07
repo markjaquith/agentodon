@@ -97,15 +97,12 @@ assert(#resets == before + 1 and output[#output].client == "remote")
 flush()
 assert(#timers == 0)
 -- Controller process exits are events too, not a polling timer.
-handlers.client_changed(
-	{},
-	{
-		client = {
-			client_id = "controller",
-			info = { label = "agentodon-layout:session:test" },
-		},
-	}
-)
+handlers.client_changed({}, {
+	client = {
+		client_id = "controller",
+		info = { label = "agentodon-layout:session:test" },
+	},
+})
 windows["session:test"] = { {} }
 clients["session:test"] = { app("successor") }
 handlers.client_left({}, { client_id = "controller" })

@@ -520,7 +520,14 @@ fn sidebar_exits_when_its_terminal_closes() {
     // When Rex closes a pane its session leader (login) exits, which revokes the terminal.
     // Reads then fail immediately, and crossterm retries them forever.
     process.child.kill().unwrap();
-    process.child.wait().unwrap();
+    // Keep reading: the pulsing sidebar can fill the PTY, and the session leader's exit
+    // then blocks until its pending output drains.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while process.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "Terminal session did not close");
+        pty.drain();
+        thread::sleep(Duration::from_millis(10));
+    }
     let deadline = Instant::now() + Duration::from_secs(3);
     // SAFETY: kill with signal 0 only probes the test-owned UI child.
     while unsafe { libc::kill(target, 0) } == 0 {

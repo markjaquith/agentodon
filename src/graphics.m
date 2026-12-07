@@ -64,7 +64,7 @@ CFDataRef agentodon_card_png(uint32_t width, uint32_t height, uint32_t row_heigh
     @autoreleasepool {
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef ctx = CGBitmapContextCreate(NULL, width, height, 8, 0, space,
-                                                kCGImageAlphaNoneSkipLast);
+                                                (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
         CGColorSpaceRelease(space);
         if (!ctx) return NULL;
         CGContextSetFillColorWithColor(ctx, color(theme->background).CGColor);
