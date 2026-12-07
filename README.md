@@ -47,7 +47,9 @@ and does not install or change the login service.
 | Option-J / Option-K | Jump to the next / previous agent |
 | `?` in the sidebar  | Show keyboard help                |
 
-In Kitty graphics mode, click `[-]` or `[+]` at the bottom of the Agents pane
+The sidebar uses plain text by default. Kitty graphics mode is opt-in; see the
+[sidebar API guide](docs/sidebars.md#opt-in-to-graphics-for-agents) to enable
+it. In graphics mode, click `[-]` or `[+]` at the bottom of the Agents pane
 to change the card text size, or press `-` or `+` while the pane has keyboard
 focus. The setting is saved and shared across sidebars with the same ID in the
 same Rex app. It does not change the pane size or the font in other terminals.
