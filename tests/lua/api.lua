@@ -39,7 +39,7 @@ local invalid = {
 	{ { id = "../bad", title = "Bad", command = { "cat" } } },
 	{ { id = "files", title = "Files", command = { "cat" }, typo = true } },
 	{
-		app.agents({ exclusive = "primary" }),
+		app.agents({ exclusive = "primary", visible = true }),
 		{
 			id = "files",
 			title = "Files",
@@ -84,6 +84,7 @@ assert(bindings["cmd+b"] == "agents_toggle" and bindings["cmd+e"] == "sidebar_fi
 local catalog = actions.agentodon_sidebar_config.run()
 assert(#catalog.bars == 2 and catalog.bars[1].kind == "agents")
 assert(catalog.bars[1].renderer == "graphics")
+assert(catalog.bars[1].visible == false)
 assert(
 	catalog.bars[2].id == "files"
 		and catalog.bars[2].visible == false

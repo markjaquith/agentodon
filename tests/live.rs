@@ -93,6 +93,8 @@ fn live_sessions_share_tracking_but_keep_sidebar_visibility_independent() -> Res
         ensure!(!session.is_empty(), "Missing created session ID");
         owned.sessions.push(session.clone());
         cli(&client, &session, "start")?;
+        ensure!(sidebar_blocks(&rex.api("session.view", Some(&session), json!({}))?).is_empty());
+        cli(&client, &session, "toggle")?;
         wait(|| {
             Ok(sidebar_blocks(&rex.api("session.view", Some(&session), json!({}))?).len() == 1)
         })?;

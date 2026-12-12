@@ -213,7 +213,7 @@ impl Visibility {
                 .as_bool()
                 .context("Invalid sidebar visibility")?
         } else {
-            true
+            false
         };
         Ok(Self { visible, path })
     }

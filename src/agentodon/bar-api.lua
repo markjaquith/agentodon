@@ -40,7 +40,7 @@ end
 
 function module.agents(options)
 	assert(options == nil or type(options) == "table", "agents() expects an options table")
-	local value = { id = "agents", title = "Agents", kind = "agents", visible = true }
+	local value = { id = "agents", title = "Agents", kind = "agents", visible = false }
 	for name, item in pairs(options or {}) do
 		value[name] = item
 	end

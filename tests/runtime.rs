@@ -58,7 +58,7 @@ fn service_and_cli_preserve_session_scope_without_api_polling() {
     assert!(
         control::request(&sandbox.client, json!({"command":"attach","session":"s"})).unwrap()["session_visibility"]
             ["s"]
-            == true
+            == false
     );
     assert_eq!(
         control::request(&sandbox.client, json!({"command":"hide","session":"s"})).unwrap(),
@@ -349,6 +349,7 @@ fn old_services_cannot_misinterpret_a_custom_sidebar_request() {
 #[test]
 fn sidebar_start_uses_the_rust_binary_reuses_its_controller_and_detaches_only_its_bars() {
     let sandbox = Sandbox::new();
+    sandbox.configure_visible_agents();
     let _service = sandbox.start();
     let output = sandbox
         .command("start")

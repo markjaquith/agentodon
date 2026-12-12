@@ -49,6 +49,11 @@ fn clients(sandbox: &Sandbox, a: &str, b: &str, a_lost: bool) {
 #[test]
 fn simultaneous_devices_elect_one_layout_and_share_visibility_without_polling() {
     let sandbox = Sandbox::new();
+    fs::copy(
+        sandbox.directory.path().join("view"),
+        sandbox.directory.path().join("sidebar-view"),
+    )
+    .unwrap();
     let a = sandbox.client.clone();
     let b = format!("{a}-other");
     let _cleanup = Cleanup {
@@ -118,23 +123,23 @@ fn simultaneous_devices_elect_one_layout_and_share_visibility_without_polling() 
     assert_eq!(
         value(
             sandbox
-                .command("hide")
+                .command("toggle")
                 .args(["--session", "s", "--client", follower])
                 .output()
                 .unwrap()
         )["visible"],
-        false
+        true
     );
     for client in [&a, &b] {
         assert_eq!(
             control::request(client, json!({"command":"inspect","session":"s"})).unwrap()["visible"],
-            false
+            true
         );
     }
     // Direct IPC, not just the CLI, must forward mutations to the coordinator.
     assert_eq!(
-        control::request(follower, json!({"command":"show","session":"s"})).unwrap(),
-        json!({"visible":true})
+        control::request(follower, json!({"command":"hide","session":"s"})).unwrap(),
+        json!({"visible":false})
     );
     assert_eq!(sandbox.calls().matches("do -s s ").count(), 1);
     // Shutting down a follower must not close shared panes or stop the owner.
@@ -155,6 +160,7 @@ fn simultaneous_devices_elect_one_layout_and_share_visibility_without_polling() 
 #[test]
 fn handoff_preserves_catalog_hidden_state_and_width_and_stop_prevents_resurrection() {
     let sandbox = Sandbox::new();
+    sandbox.configure_visible_agents();
     let a = sandbox.client.clone();
     let b = format!("{a}-other");
     let _cleanup = Cleanup {

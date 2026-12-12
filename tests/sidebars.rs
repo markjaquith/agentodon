@@ -136,6 +136,8 @@ fn sessions_do_not_share_exclusive_selection() {
     };
     a.configure(catalog.clone()).unwrap();
     b.configure(catalog).unwrap();
+    assert!(!a.default_visible() && !b.default_visible());
+    b.set(None, Operation::Toggle).unwrap();
     a.set(Some("files"), Operation::Show).unwrap();
     assert!(a.visible("files") && !a.visible("agents"));
     assert!(!b.visible("files") && b.visible("agents"));

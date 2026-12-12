@@ -48,7 +48,7 @@ do)
  if [ "$4" = agentodon_autostart_config ]; then
   printf '%s\n' '{"enabled":true}'
  elif [ "$4" = agentodon_sidebar_config ]; then
-  if [ -f "$AD_CATALOG" ]; then cat "$AD_CATALOG"; else printf '%s\n' '{"bars":[{"id":"agents","title":"Agents","kind":"agents","visible":true}]}'; fi
+  if [ -f "$AD_CATALOG" ]; then cat "$AD_CATALOG"; else printf '%s\n' '{"bars":[{"id":"agents","title":"Agents","kind":"agents","visible":false}]}'; fi
  else printf '%s\n' '{"bindings":[{"keys":["cmd+shift+b"],"action":"agents_toggle"}]}'
  fi ;;
 api)
@@ -109,6 +109,14 @@ esac
         )
         .unwrap();
         sandbox
+    }
+    pub fn configure_visible_agents(&self) {
+        fs::write(
+            self.directory.path().join("catalog"),
+            json!({"bars":[{"id":"agents","title":"Agents","kind":"agents","visible":true}]})
+                .to_string(),
+        )
+        .unwrap();
     }
     pub fn command(&self, action: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agentodon"));

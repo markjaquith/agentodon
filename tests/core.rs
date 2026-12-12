@@ -191,9 +191,9 @@ fn visibility_commands_do_not_change_the_agent_model_or_other_sessions() {
         service
             .command(&json!({"command":"toggle","session":"a"}))
             .unwrap(),
-        json!({"visible":false})
+        json!({"visible":true})
     );
-    assert!(service.visibilities["b"].default_visible());
+    assert!(!service.visibilities["b"].default_visible());
     assert!(!service.stopped);
     assert_eq!(service.model.snapshot(None), before);
     assert!(service.command(&json!({"command":"toggle"})).is_err());
@@ -217,7 +217,7 @@ fn visibility_commands_do_not_change_the_agent_model_or_other_sessions() {
     );
     assert!(service.command(&json!({"command":"bogus"})).is_err());
     assert!(
-        !Sidebars::at(directory.path().join("a"), None)
+        Sidebars::at(directory.path().join("a"), None)
             .unwrap()
             .default_visible()
     );

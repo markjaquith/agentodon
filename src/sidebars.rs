@@ -83,7 +83,7 @@ impl Definition {
             placement: Placement::Left,
             size: 0.2,
             focus: Focus::Return,
-            visible: true,
+            visible: false,
             exclusive: None,
         }
     }
@@ -246,6 +246,7 @@ struct Saved {
 pub struct Sidebars {
     pub catalog: Catalog,
     visible: BTreeMap<String, bool>,
+    has_preferences: bool,
     path: PathBuf,
 }
 impl Sidebars {
@@ -274,19 +275,18 @@ impl Sidebars {
             let mut result = Self {
                 catalog: saved.catalog,
                 visible: saved.visible,
+                has_preferences: true,
                 path,
             };
             result.normalize();
             Ok(result)
         } else {
             let catalog = Catalog::default();
-            let mut visible = BTreeMap::from([("agents".into(), true)]);
-            if let Some(value) = legacy_visible {
-                visible.insert("agents".into(), value);
-            }
+            let agents = legacy_visible.unwrap_or(catalog.bars[0].visible);
             Ok(Self {
                 catalog,
-                visible,
+                visible: BTreeMap::from([("agents".into(), agents)]),
+                has_preferences: legacy_visible.is_some(),
                 path,
             })
         }
@@ -312,13 +312,18 @@ impl Sidebars {
         catalog.validate()?;
         let mut next = Self {
             catalog,
-            visible: self.visible.clone(),
+            // The built-in fallback must not override an explicit initial visibility.
+            visible: if self.has_preferences {
+                self.visible.clone()
+            } else {
+                BTreeMap::new()
+            },
+            has_preferences: true,
             path: self.path.clone(),
         };
         next.normalize();
         next.save(&next.catalog, &next.visible)?;
-        self.catalog = next.catalog;
-        self.visible = next.visible;
+        *self = next;
         Ok(())
     }
     pub fn visible(&self, id: &str) -> bool {
@@ -351,6 +356,7 @@ impl Sidebars {
         next.insert(id.into(), value);
         self.save(&self.catalog, &next)?;
         self.visible = next;
+        self.has_preferences = true;
         Ok(json!({"sidebar":id,"visible":value,"sidebars":self.visible}))
     }
     pub fn inspect(&self) -> Value {

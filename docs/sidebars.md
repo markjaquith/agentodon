@@ -27,8 +27,8 @@ app.setup({
 })
 ```
 
-Agents starts visible by default; custom bars start hidden. Cmd-E shows Files next
-to Agents. Cmd-E again hides Files, leaving Agents alone.
+Both bars start hidden. Press Cmd-B to show Agents, then Cmd-E to show Files
+beside it. Cmd-E again hides Files, leaving Agents alone.
 
 Omitting `sidebars` preserves the default single Agents sidebar and existing
 shortcuts. An explicit nonempty list is the complete set: there are no implicit
@@ -143,13 +143,13 @@ order wins when that configuration is applied.
 | `placement` | `"left"`                 | `"left"`, `"right"`, `"top"`, or `"bottom"`                                                            |
 | `size`      | `0.2`                    | Initial fraction along that axis, between 0 and 1; saved divider size takes precedence                 |
 | `focus`     | `"return"`               | Return typing focus to the last work pane, or `"retain"` for an interactive program                    |
-| `visible`   | `false` for custom bars  | Initial visibility for a newly registered ID; saved preferences take precedence                        |
+| `visible`   | `false`                  | Initial visibility for a newly registered ID; saved preferences take precedence                        |
 | `exclusive` | None                     | Named at-most-one-visible group                                                                        |
 | `cwd`       | Rex's default            | Existing absolute working directory                                                                    |
 | `keys`      | None                     | `{ show = "…", hide = "…", toggle = "…" }`; individual values may be `false`                           |
 
 `app.agents({...})` provides `id = "agents"`, `title = "Agents"`, the built-in
-content, and `visible = true`. It accepts the placement, size, focus, visibility,
+content, and `visible = false`. It accepts the placement, size, focus, visibility,
 group, and shortcut options above. Use a custom definition, rather than overriding
 its `command`, to replace the content. The `agents` ID is reserved for this preset.
 
