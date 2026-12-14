@@ -166,4 +166,8 @@ fn agents_in_an_unnamed_tab_keep_their_own_titles() {
     second["view"]["revision"] = json!(2);
     model.apply(&second);
     assert_eq!(titles(&model), expected);
+    second["view"]["windows"][0]["label"] = json!("Key chords");
+    second["view"]["windows"][0]["agentodon_auto_title"] = json!(true);
+    model.apply(&second);
+    assert_eq!(titles(&model), expected);
 }

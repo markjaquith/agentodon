@@ -161,6 +161,19 @@ pub fn resolve_client(clients: &Value, target: Option<&str>) -> Result<String> {
     .into())
 }
 
+// Keep the real Rex label in the snapshot, but let each agent in an
+// automatically named split tab keep its own conversation title.
+fn mark_auto_titles(view: &mut Value, labels: &Value) {
+    if let Some(windows) = view["windows"].as_array_mut() {
+        for window in windows {
+            let id = text(&window["window_id"]);
+            if !text(&window["label"]).is_empty() && labels[id] == window["label"] {
+                window["agentodon_auto_title"] = json!(true);
+            }
+        }
+    }
+}
+
 pub struct Stream {
     stopped: Arc<AtomicBool>,
     process: Arc<Mutex<Option<Child>>>,
@@ -201,7 +214,16 @@ impl Stream {
                         if flag.load(Ordering::Acquire) {
                             break;
                         }
-                        if let Ok(event) = serde_json::from_str::<Value>(&line?) {
+                        if let Ok(mut event) = serde_json::from_str::<Value>(&line?) {
+                            if event["type"] == "session" {
+                                let view = &mut event["view"];
+                                if let Ok(labels) =
+                                    state::window_titles_path(text(&view["session_id"]))
+                                        .and_then(|path| state::read_json(&path))
+                                {
+                                    mark_auto_titles(view, &labels);
+                                }
+                            }
                             if event["type"] == "ready" {
                                 delay = Duration::from_millis(500);
                             }

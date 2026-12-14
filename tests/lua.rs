@@ -26,6 +26,10 @@ fn autostart_snapshots_then_handles_restore_events_without_polling() {
     run("autostart", "autostart");
 }
 #[test]
+fn automatic_tab_titles_respect_focus_and_manual_names() {
+    run("titles", "titles");
+}
+#[test]
 fn sidebar_layout_regressions() {
     run("sidebar", "sidebar");
 }

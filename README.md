@@ -40,6 +40,13 @@ and does not install or change the login service.
 
 ## Use
 
+Agentodon names each default-labeled terminal pane after its title, dropping
+OpenCode’s `OC | ` or Pi’s `π - ` prefix. Unnamed tabs follow the focused work
+pane. When the prefix disappears, Agentodon restores the original pane label
+and Rex’s default tab naming. Rename a tab or pane manually to keep a
+fixed name; clear its label to resume automatic naming. Each agent in a split
+tab keeps its own conversation title in the sidebar and picker.
+
 | Shortcut            | Action                            |
 | ------------------- | --------------------------------- |
 | Cmd-B               | Show or hide the sidebar          |

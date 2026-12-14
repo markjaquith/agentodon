@@ -26,6 +26,9 @@ if rex.args.config then
 		"--session",
 		rex.session_id,
 	}
+	if plan.titles_path then
+		plan.refresh_titles = assert(loadfile(directory .. "/titles.lua"))()(plan)
+	end
 	sidebar.register(plan)
 	return
 end

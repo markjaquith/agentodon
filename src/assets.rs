@@ -11,6 +11,7 @@ const FILES: &[(&str, &str)] = &[
     ("layout.lua", include_str!("agentodon/layout.lua")),
     ("sidebar.lua", include_str!("agentodon/sidebar.lua")),
     ("stream.lua", include_str!("agentodon/stream.lua")),
+    ("titles.lua", include_str!("agentodon/titles.lua")),
 ];
 pub fn directory() -> Result<PathBuf> {
     let mut hash = Sha256::new();

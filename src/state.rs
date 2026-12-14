@@ -90,9 +90,15 @@ pub fn read_json(path: &Path) -> Result<Value> {
     )?)
 }
 pub fn session_dir(session: &str) -> Result<PathBuf> {
-    let path = root()?.join(session.replace(':', "-"));
+    let path = session_path(session)?;
     private_dir(&path)?;
     Ok(path)
+}
+fn session_path(session: &str) -> Result<PathBuf> {
+    Ok(root()?.join(session.replace(':', "-")))
+}
+pub fn window_titles_path(session: &str) -> Result<PathBuf> {
+    Ok(session_path(session)?.join("window-titles.json"))
 }
 pub fn registry_path(client: &str) -> Result<PathBuf> {
     let name: String = client

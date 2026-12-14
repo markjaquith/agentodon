@@ -261,7 +261,10 @@ impl Model {
             .chars()
             .rev()
             .collect();
-        if !label.is_empty() && label != format!("Window {tail}") {
+        if window["agentodon_auto_title"] != true
+            && !label.is_empty()
+            && label != format!("Window {tail}")
+        {
             return (clean(label), true);
         }
         let blocks: Vec<&str> = array(&window["layers"])

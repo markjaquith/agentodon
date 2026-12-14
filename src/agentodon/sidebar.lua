@@ -430,6 +430,9 @@ function module.register(config)
 		end
 	end
 	rex.on("session_view_changed", function()
+		if config.refresh_titles then
+			config.refresh_titles()
+		end
 		guarded("settle", settle_new_bars)
 		defer()
 	end)

@@ -495,5 +495,8 @@ pub fn layout_config(
         }
         bars.push(definition);
     }
-    Ok(json!({"bars":bars,"excluded_labels":{"Agentodon picker":true}}))
+    Ok(
+        json!({"bars":bars,"excluded_labels":{"Agentodon picker":true},
+        "titles_path": state::window_titles_path(session)?}),
+    )
 }
