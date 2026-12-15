@@ -9,7 +9,7 @@ local w = {
 }
 local titles = { one = "OC | Initial", two = "π - Other" }
 local one, two = w.layers[1].blocks[1], w.layers[1].blocks[2]
-local handler, timer, saved, pending
+local handler, view_changed, timer, saved, pending
 local writes = 0
 local plan = { titles_path = "labels", bars = { { block = { label = "Agents" } } } }
 io.open = function(path, mode)
@@ -38,7 +38,14 @@ rex = {
 		assert(method == "title" and titles[args.block_id])
 		return { title = titles[args.block_id] }
 	end },
-	on = function(name, fn) assert(name == "terminal.title_changed"); handler = fn end,
+	on = function(name, fn)
+		if name == "session_view_changed" then
+			view_changed = fn
+			return
+		end
+		assert(name == "terminal.title_changed")
+		handler = fn
+	end,
 	after = function(_, fn) assert(not timer); timer = fn; return true end,
 	call = function(method, args)
 		if method == "session.set_block_label" then
@@ -71,8 +78,9 @@ assert(writes == 1)
 titles.one = "OC | Renamed"
 handler({ block_id = "one" }); tick()
 assert(w.label == "Renamed" and one.label == "Renamed")
+-- Tab naming follows focus from view changes on its own, without a sidebar.
 w.focused_block_id = "two"
-refresh(); tick()
+view_changed(); tick()
 assert(w.label == "Other")
 w.focused_block_id = "bar"
 refresh(); tick()

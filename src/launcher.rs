@@ -144,24 +144,90 @@ pub fn start(
     let _session_lock = coordination::lock(session)?;
     let _lock = state::lifecycle_lock(client)?;
     coordination::suspend(session, false)?;
-    let catalog = sidebars::configured(rex, client)?;
-    coordinated_attach(rex, session, client, replace, width, &catalog)
+    let (catalog, warning) = session_catalog(rex, client, session, true)?;
+    let result = coordinated_attach(rex, session, client, replace, width, &catalog)?;
+    Ok(with_warning(result, warning))
 }
 
 /// Called only in response to Rex events. Explicit stop/shutdown must not be
-/// undone by the controller's own disconnection event.
-pub fn autostart(rex: &Rex, session: &str, client: &str) -> Result<Value> {
+/// undone by the controller's own disconnection event. `last_attempt` lets an
+/// unreadable sidebar config fall back instead of leaving the session unmanaged.
+pub fn autostart(rex: &Rex, session: &str, client: &str, last_attempt: bool) -> Result<Value> {
     let _session_lock = coordination::lock(session)?;
     if coordination::suspended(session)? {
         return Ok(json!({"session_id":session,"suspended":true}));
     }
     let _lock = state::lifecycle_lock(client)?;
-    let catalog = if coordination::recover(session)?.is_some() {
-        Sidebars::load(session)?.catalog
+    let (catalog, warning) = if coordination::recover(session)?.is_some() {
+        (Sidebars::load(session)?.catalog, None)
     } else {
-        sidebars::configured(rex, client)?
+        session_catalog(rex, client, session, last_attempt)?
     };
-    coordinated_attach(rex, session, client, None, None, &catalog)
+    let result = coordinated_attach(rex, session, client, None, None, &catalog)?;
+    Ok(with_warning(result, warning))
+}
+
+/// Sidebars are an optional view: when their config can't be read, the session
+/// still gets tab naming and agent tracking with its last saved sidebars.
+fn session_catalog(
+    rex: &Rex,
+    client: &str,
+    session: &str,
+    fallback: bool,
+) -> Result<(Catalog, Option<String>)> {
+    match sidebars::configured(rex, client) {
+        Ok(catalog) => Ok((catalog, None)),
+        Err(error) if fallback => Ok((
+            Sidebars::load(session)?.catalog,
+            Some(format!("{error:#}; using this session's saved sidebars")),
+        )),
+        Err(error) => Err(error),
+    }
+}
+
+fn with_warning(mut result: Value, warning: Option<String>) -> Value {
+    if let Some(warning) = warning {
+        if !result["warnings"].is_array() {
+            result["warnings"] = json!([]);
+        }
+        result["warnings"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(warning));
+    }
+    result
+}
+
+/// Replaces the service and every session controller this app was running, so a
+/// newly installed version takes over everywhere. Sessions stay suspended until
+/// each restarts, so the autostart listener cannot race the restart.
+pub fn restart(rex: &Rex, client: &str) -> Result<Value> {
+    retire_legacy(rex, client)?;
+    let sessions: Vec<String> = state::load_registry(client)?["sessions"]
+        .as_object()
+        .context("Invalid session registry")?
+        .keys()
+        .cloned()
+        .collect();
+    shutdown_client(rex, client)?;
+    let listener =
+        crate::autostart::restart_listener().context("Restart the login autostart listener")?;
+    let mut started = Vec::new();
+    let mut failed = serde_json::Map::new();
+    for session in sessions {
+        match start(rex, &session, client, None, None) {
+            Ok(result) => {
+                for warning in array(&result["warnings"]) {
+                    eprintln!("agentodon: {session}: {}", text(warning));
+                }
+                started.push(session);
+            }
+            Err(error) => {
+                failed.insert(session, json!(format!("{error:#}")));
+            }
+        }
+    }
+    Ok(json!({"started":started,"failed":failed,"autostart_restarted":listener}))
 }
 
 fn coordinated_attach(
@@ -225,7 +291,6 @@ fn coordinated_attach(
     } else {
         catalog
     };
-    catalog.check_commands()?;
     if let Some(active) = inspect(client) {
         ensure!(
             active["coordination_api"] == 1,
@@ -257,7 +322,7 @@ fn attach(
     width: Option<f64>,
     catalog: &Catalog,
 ) -> Result<Value> {
-    catalog.check_commands()?;
+    let mut warnings = catalog.command_warnings();
     let view = rex.api("session.view", Some(session), json!({}))?;
     ensure!(
         !array(&view["windows"]).is_empty(),
@@ -304,6 +369,9 @@ fn attach(
                 .unwrap_or(Value::Null);
             result["session_id"] = json!(session);
             result["service_pid"] = active["pid"].clone();
+            if !warnings.is_empty() {
+                result["warnings"] = json!(warnings);
+            }
             return Ok(result);
         }
     }
@@ -374,13 +442,14 @@ fn attach(
                 format!("config={}", config_path.display()),
                 format!("binary={}", runtime.display()),
                 format!("client={client}"),
-                "--fail-fast".into(),
             ])
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output);
         detach_command(&mut command);
         controller = Some(command.spawn()?);
+        // Sidebars are only a view: if they never settle, the controller keeps
+        // naming tabs, so it is left running with a warning.
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut sidebar = None;
         let mut ready = false;
@@ -419,7 +488,12 @@ fn attach(
             }
             thread::sleep(Duration::from_millis(50));
         }
-        ensure!(ready, "Agents views did not become ready");
+        if !ready {
+            warnings.push(format!(
+                "Sidebars did not become ready; see {}",
+                directory.join("layout.log").display()
+            ));
+        }
         let result = json!({"sidebar":sidebar,"layout_pid":controller.as_ref().context("Missing controller")?.id(),"catalog":catalog});
         registry["service_pid"] = active["pid"].clone();
         registry["sessions"][session] = result.clone();
@@ -428,6 +502,9 @@ fn attach(
         result["session_id"] = json!(session);
         result["client_id"] = json!(client);
         result["service_pid"] = active["pid"].clone();
+        if !warnings.is_empty() {
+            result["warnings"] = json!(warnings);
+        }
         Ok(result)
     })();
     if result.is_err() {

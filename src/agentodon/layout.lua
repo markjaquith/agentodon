@@ -1,4 +1,5 @@
--- Register the Agents content with the shared per-tab sidebar controller.
+-- The per-session controller. Tab naming runs whether or not any sidebar is shown;
+-- sidebars are an optional view and their failures never stop it.
 local source = debug.getinfo(1, "S").source
 if source:sub(1, 1) == "@" then
 	source = source:sub(2)
@@ -27,9 +28,12 @@ if rex.args.config then
 		rex.session_id,
 	}
 	if plan.titles_path then
-		plan.refresh_titles = assert(loadfile(directory .. "/titles.lua"))()(plan)
+		assert(loadfile(directory .. "/titles.lua"))()(plan)
 	end
-	sidebar.register(plan)
+	local ok, err = pcall(sidebar.register, plan)
+	if not ok then
+		io.stderr:write("Agentodon sidebars: ", tostring(err), "\n")
+	end
 	return
 end
 

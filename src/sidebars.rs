@@ -188,29 +188,37 @@ impl Catalog {
     pub fn default_id(&self) -> &str {
         &self.bars[0].id
     }
-    pub fn check_commands(&self) -> Result<()> {
-        for bar in &self.bars {
-            if bar.kind == Kind::Command {
-                let executable = &bar.command[0];
-                ensure!(
-                    if executable == "{binary}" {
-                        true
-                    } else if executable.contains('/') {
-                        process::executable(Path::new(executable))
-                    } else {
-                        process::which(executable).is_some()
-                    },
-                    "Sidebar {} executable not found: {executable}",
-                    bar.id
-                );
-            }
-            if let Some(cwd) = &bar.cwd {
-                ensure!(
-                    cwd.is_absolute() && cwd.is_dir(),
-                    "Sidebar {} cwd must be an existing absolute directory",
-                    bar.id
-                );
-            }
+    /// Problems that would stop a bar from running. They never block tab naming or
+    /// agent tracking; only explicitly showing a broken bar fails.
+    pub fn command_warnings(&self) -> Vec<String> {
+        self.bars
+            .iter()
+            .filter_map(|bar| bar.check_command().err().map(|e| e.to_string()))
+            .collect()
+    }
+}
+impl Definition {
+    pub fn check_command(&self) -> Result<()> {
+        if self.kind == Kind::Command {
+            let executable = &self.command[0];
+            ensure!(
+                if executable == "{binary}" {
+                    true
+                } else if executable.contains('/') {
+                    process::executable(Path::new(executable))
+                } else {
+                    process::which(executable).is_some()
+                },
+                "Sidebar {} executable not found: {executable}",
+                self.id
+            );
+        }
+        if let Some(cwd) = &self.cwd {
+            ensure!(
+                cwd.is_absolute() && cwd.is_dir(),
+                "Sidebar {} cwd must be an existing absolute directory",
+                self.id
+            );
         }
         Ok(())
     }

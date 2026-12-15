@@ -19,6 +19,7 @@ enum Command {
     Start,
     Stop,
     Shutdown,
+    Restart,
     Ui,
     Serve,
     Toggle,
@@ -186,6 +187,7 @@ fn run(args: Args) -> Result<Value> {
         ),
         Command::Stop => launcher::stop(&rex, &client, session),
         Command::Shutdown => launcher::shutdown(&rex, &client),
+        Command::Restart => launcher::restart(&rex, &client),
         Command::Toggle | Command::Show | Command::Hide => {
             let operation = match args.command {
                 Command::Toggle => Operation::Toggle,

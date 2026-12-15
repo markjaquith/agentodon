@@ -57,6 +57,10 @@ tab keeps its own conversation title in the sidebar and picker.
 The Agents sidebar starts hidden in new Rex workspaces. Press Cmd-B to show it
 or hide it again. Each workspace remembers your choice.
 
+Agent tracking, the switcher, and tab and pane naming work in every session
+whether or not a sidebar is shown. Sidebars are only a view: a misconfigured
+sidebar is reported as a warning and never stops tracking or naming.
+
 The sidebar uses plain text by default. Kitty graphics mode is opt-in; see the
 [sidebar API guide](docs/sidebars.md#opt-in-to-graphics-for-agents) to enable
 it. In graphics mode, click `[-]` or `[+]` at the bottom of the Agents pane
@@ -102,23 +106,26 @@ directory for all Agentodon commands. Remote autostart accepts authenticated,
 untagged Tailscale macOS app connections; anonymous connections and other local
 users are not automatically started.
 
-`agentodon stop` stops the session's shared sidebar and suspends its autostart
-until an explicit `start`, `show`, or `toggle`. Shutting down a follower app's
+`agentodon stop` stops the session's shared controller (its sidebars and tab
+naming) and suspends its autostart until an explicit `start`, `show`, or
+`toggle`. Shutting down a follower app's
 tracker leaves the shared sidebar alone; shutting down its coordinator stops
 that session's sidebar too.
 
-After upgrading from an older version, restart Agentodon once before enabling
-coordination. Existing trackers are version-checked rather than silently
-mixed with the new protocol; existing controllers are discovered rather than
-duplicated:
+After upgrading, reload the Rex integration and restart Agentodon so the new
+version runs everywhere. Existing trackers are version-checked rather than
+silently mixed with the new protocol; existing controllers are discovered rather
+than duplicated:
 
 ```sh
-agentodon shutdown
+cargo install --path . --locked
 agentodon setup
-agentodon start
+agentodon restart
 ```
 
-Run `start` in each session you want to resume. Work panes stay running.
+`restart` replaces the tracker, the login listener, and the controller of every
+session Agentodon was running in. Sessions you stopped stay stopped. Work panes
+stay running.
 
 ## Configure
 
@@ -142,10 +149,14 @@ Omitted keys keep their defaults; set a key to `false` to disable it. Run
 Run these inside Rex:
 
 ```sh
-agentodon stop       # Detach this session's sidebar
+agentodon stop       # Turn Agentodon off in this session until `start`
+agentodon restart    # Restart Agentodon in every session it is running in
 agentodon inspect    # Inspect current state
 agentodon shutdown   # Stop Agentodon everywhere; leave work panes intact
 ```
+
+To hide a sidebar, use Cmd-B or `agentodon hide`, not `stop`. After `shutdown`,
+run `start` in each session you want back.
 
 Logs and state live in `~/.local/state/agentodon/` (or `$XDG_STATE_HOME/agentodon/`).
 Startup failures are logged in `autostart.log` there. The login service is

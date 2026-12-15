@@ -180,6 +180,7 @@ return function(plan)
 			schedule()
 		end
 	end)
+	rex.on("session_view_changed", schedule)
 	schedule()
 	return schedule
 end

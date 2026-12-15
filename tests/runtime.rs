@@ -485,3 +485,116 @@ fn picker_floating_layout_is_registered_and_reused_without_sidebar_attachment() 
         json!({})
     );
 }
+/// Stops services and controllers that `start` spawned for the sandbox client.
+struct Shutdown<'a>(&'a Sandbox);
+impl Drop for Shutdown<'_> {
+    fn drop(&mut self) {
+        let _ = self
+            .0
+            .command("shutdown")
+            .args(["--client", &self.0.client])
+            .output();
+    }
+}
+fn run(sandbox: &Sandbox, args: &[&str]) -> Value {
+    let output = sandbox.command(args[0]).args(&args[1..]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap_or(Value::Null)
+}
+fn suspended(sandbox: &Sandbox) -> Value {
+    serde_json::from_slice::<Value>(
+        &fs::read(
+            sandbox
+                .directory
+                .path()
+                .join("state/agentodon/s/autostart.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap()["suspended"]
+        .clone()
+}
+#[test]
+fn broken_sidebars_never_stop_the_session_and_restart_resumes_only_running_sessions() {
+    let sandbox = Sandbox::new();
+    let _shutdown = Shutdown(&sandbox);
+    // Hidden bars: the controller's view has no sidebar panes.
+    fs::copy(
+        sandbox.directory.path().join("view"),
+        sandbox.directory.path().join("sidebar-view"),
+    )
+    .unwrap();
+    fs::write(
+        sandbox.directory.path().join("catalog"),
+        json!({"bars":[
+            {"id":"agents","title":"Agents","kind":"agents"},
+            {"id":"files","title":"Files","command":["/nonexistent/files"]}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let client = sandbox.client.clone();
+    let first = run(&sandbox, &["start", "--session", "s", "--client", &client]);
+    let pid = first["layout_pid"].as_u64();
+    assert!(agentodon::launcher::controller_alive(pid, "s"));
+    assert!(
+        first["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("executable not found")
+    );
+    let restarted = run(&sandbox, &["restart", "--client", &client]);
+    assert_eq!(restarted["started"], json!(["s"]));
+    assert_eq!(restarted["failed"], json!({}));
+    // Isolated runs never touch the user's login listener.
+    assert_eq!(restarted["autostart_restarted"], false);
+    assert!(!agentodon::launcher::controller_alive(pid, "s"));
+    let registry: Value = serde_json::from_slice(
+        &fs::read(
+            sandbox
+                .directory
+                .path()
+                .join(format!("state/agentodon/{client}.json")),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let next = registry["sessions"]["s"]["layout_pid"].as_u64();
+    assert_ne!(next, pid);
+    assert!(agentodon::launcher::controller_alive(next, "s"));
+    assert_eq!(suspended(&sandbox), false);
+    // An explicitly stopped session stays stopped across a restart.
+    run(&sandbox, &["stop", "--session", "s", "--client", &client]);
+    let restarted = run(&sandbox, &["restart", "--client", &client]);
+    assert_eq!(restarted["started"], json!([]));
+    assert!(!agentodon::launcher::controller_alive(next, "s"));
+    assert_eq!(suspended(&sandbox), true);
+}
+#[test]
+fn an_unreadable_sidebar_config_still_starts_the_session() {
+    let sandbox = Sandbox::new();
+    let _shutdown = Shutdown(&sandbox);
+    fs::copy(
+        sandbox.directory.path().join("view"),
+        sandbox.directory.path().join("sidebar-view"),
+    )
+    .unwrap();
+    fs::write(sandbox.directory.path().join("catalog"), r#"{"bars":[]}"#).unwrap();
+    let client = sandbox.client.clone();
+    let result = run(&sandbox, &["start", "--session", "s", "--client", &client]);
+    assert!(agentodon::launcher::controller_alive(
+        result["layout_pid"].as_u64(),
+        "s"
+    ));
+    assert!(
+        result["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("saved sidebars")
+    );
+    assert_eq!(result["catalog"]["bars"][0]["id"], "agents");
+}

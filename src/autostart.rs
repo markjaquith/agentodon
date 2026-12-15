@@ -154,7 +154,7 @@ pub fn run() -> Result<Value> {
                 continue;
             }
             *attempt += 1;
-            match start_session(&rex, session, client) {
+            match start_session(&rex, session, client, *attempt == 3) {
                 Ok(()) => *attempt = 3,
                 Err(error) => eprintln!("Autostart {session} for {client}: {error:#}"),
             }
@@ -167,11 +167,53 @@ pub fn run() -> Result<Value> {
     Ok(Value::Null)
 }
 
-fn start_session(rex: &Rex, session: &str, client: &str) -> Result<()> {
+fn start_session(rex: &Rex, session: &str, client: &str, last_attempt: bool) -> Result<()> {
     let settings = rex.as_client(client, &["do", "agentodon_autostart_config", "--json"])?;
     if settings["enabled"] == true {
         let stable = rex.client(Some(client))?;
-        launcher::autostart(rex, session, &stable)?;
+        let result = launcher::autostart(rex, session, &stable, last_attempt)?;
+        for warning in crate::model::array(&result["warnings"]) {
+            eprintln!("Autostart {session} for {client}: {}", text(warning));
+        }
     }
     Ok(())
+}
+
+/// Restarts the login listener so it runs the installed executable. Only a listener
+/// installed for this state directory is touched; isolated runs leave the user's alone.
+pub fn restart_listener() -> Result<bool> {
+    if !cfg!(target_os = "macos") {
+        return Ok(false);
+    }
+    let file = state::home()
+        .join("Library/LaunchAgents")
+        .join(format!("{LABEL}.plist"));
+    let ours = format!(
+        "<key>AGENTODON_STATE_DIR</key><string>{}</string>",
+        xml(&state::root()?.to_string_lossy())
+    );
+    if !fs::read_to_string(&file).is_ok_and(|text| text.contains(HEADER) && text.contains(&ours)) {
+        return Ok(false);
+    }
+    // SAFETY: getuid has no preconditions.
+    let service = format!("gui/{}/{LABEL}", unsafe { libc::getuid() });
+    let loaded = process::output(
+        Command::new("launchctl").args(["print", &service]),
+        Duration::from_secs(10),
+    )?
+    .status
+    .success();
+    if !loaded {
+        return Ok(false);
+    }
+    let output = process::output(
+        Command::new("launchctl").args(["kickstart", "-k", &service]),
+        Duration::from_secs(10),
+    )?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(true)
 }

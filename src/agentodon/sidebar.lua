@@ -378,9 +378,7 @@ function module.register(config)
 			end
 		end
 	end
-	-- The controller runs with --fail-fast, so one uncaught error would end focus
-	-- return, empty-tab closing, and bar creation for the rest of the session. Rex
-	-- state can change between a snapshot and a call (a pane closes, the pointer
+	-- Rex state can change between a snapshot and a call (a pane closes, the pointer
 	-- query times out), so log failures and retry a few times; later events retry too.
 	local failures, retrying = 0, false
 	local function guarded(name, fn)
@@ -430,9 +428,6 @@ function module.register(config)
 		end
 	end
 	rex.on("session_view_changed", function()
-		if config.refresh_titles then
-			config.refresh_titles()
-		end
 		guarded("settle", settle_new_bars)
 		defer()
 	end)

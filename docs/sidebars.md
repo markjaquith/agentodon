@@ -56,7 +56,8 @@ including across sessions, and remember the setting. The text renderer uses
 Rex's font size instead.
 
 When upgrading, the running Agentodon service must also be on a version that
-understands `renderer`. Building or installing does not restart it.
+understands `renderer`. Building or installing does not restart it; run
+`agentodon restart` afterward.
 
 ## Replace Agents
 
@@ -181,8 +182,14 @@ Agents or close a work pane.
 On an unattached session, `show` or `toggle` starts the controller and shows the
 target. `hide` only records the hidden preference: it does **not** start a service
 or create bars. `start` attaches the configured set without overriding remembered
-visibility. `stop` detaches the whole set for that session; it is not a synonym
-for hiding one member.
+visibility. `stop` turns Agentodon off for that session, including tab naming; it
+is not a synonym for hiding one member.
+
+Sidebars are only a view. Tab naming runs in the same session controller whether
+or not any bar is shown. A bar whose executable or `cwd` is missing, an
+unreadable sidebar config (the session's saved set is used instead), or a bar that
+fails to appear is reported as a warning in `start`'s output and never stops the
+controller.
 
 `inspect` includes `sidebars` (definitions and current visibility for the selected
 session) and `session_sidebars` (visibility maps for attached sessions). Legacy
@@ -262,7 +269,8 @@ should keep its data/service outside the terminal, like the Agents tracker does.
 
 1. Edit `agentodon-config.lua`.
 2. Run `agentodon setup` to validate/reload the managed Rex integration.
-3. Run `agentodon start` in each session where you want the new configuration.
+3. Run `agentodon start` in each session where you want the new configuration,
+   or `agentodon restart` to apply it to every session Agentodon is running in.
 
 Setup only registers definitions, actions, and bindings. Config checking never
 starts content programs, changes layouts, or writes sidebar visibility state.
