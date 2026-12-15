@@ -23,7 +23,7 @@ pub const BURST: Duration = Duration::from_millis(1500);
 pub(crate) const DEFAULT_FONT_SCALE: u16 = 100;
 const FONT_SCALE_RANGE: std::ops::RangeInclusive<u16> = 60..=160;
 
-/// The latest navigation in a session and the panes it has left behind.
+/// A device's latest navigation and the panes it has left behind.
 pub struct Burst {
     pub target: String,
     pub stale: BTreeSet<String>,
@@ -195,7 +195,8 @@ impl Service {
             "next" | "previous" | "resolve-next" | "resolve-previous" => {
                 let sid = require_session(session)?;
                 let delta = if kind.ends_with("next") { 1 } else { -1 };
-                let agent = self.navigate(sid, delta, command["block"].as_str());
+                let device = command["client"].as_str().unwrap_or_default().to_owned();
+                let agent = self.navigate(&device, sid, delta, command["block"].as_str());
                 if kind.starts_with("resolve-") {
                     let mut result = serde_json::to_value(&agent)?;
                     if let Some(block) = agent.as_ref().and_then(|a| self.return_block(sid, a)) {
@@ -239,8 +240,13 @@ impl Service {
     /// `resolve-*` command, and the app changes tabs only after each action returns. A
     /// press can therefore report a pane that an earlier press of the same burst already
     /// left; navigation continues from that burst's latest target instead.
+    ///
+    /// Navigation cycles through agents in every session, so a burst belongs to the
+    /// device pressing the keys, not to a session. From a pane that isn't an agent, it
+    /// starts with that session's own agents.
     fn navigate(
         &mut self,
+        device: &str,
         sid: &str,
         delta: i32,
         reported: Option<&str>,
@@ -249,11 +255,36 @@ impl Service {
         let origin = reported.or(focused).map(str::to_owned);
         let burst = self
             .navigation
-            .remove(sid)
+            .remove(device)
             .filter(|b| b.at.elapsed() < BURST)
             .filter(|b| origin.as_ref().is_some_and(|o| b.stale.contains(o)));
-        let from = burst.as_ref().map(|b| b.target.as_str()).or(reported);
-        let agent = self.model.navigate(delta, from, Some(sid))?;
+        let from = burst
+            .as_ref()
+            .map(|b| b.target.as_str())
+            .or(origin.as_deref());
+        let entries = self.model.entries(None);
+        let count = entries.len() as i64;
+        let index = match from.and_then(|b| entries.iter().position(|a| a.block_id == b)) {
+            Some(i) => (i as i64 + i64::from(delta)).rem_euclid(count.max(1)) as usize,
+            None => {
+                let mut own = entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| a.session_id == sid)
+                    .map(|(i, _)| i);
+                let first = if delta > 0 {
+                    own.next()
+                } else {
+                    own.next_back()
+                };
+                first.unwrap_or(if delta > 0 {
+                    0
+                } else {
+                    (count - 1).max(0) as usize
+                })
+            }
+        };
+        let agent = entries.get(index)?.clone();
         let mut stale = burst
             .map(|b| {
                 let mut stale = b.stale;
@@ -264,7 +295,7 @@ impl Service {
         stale.extend(origin);
         stale.remove(&agent.block_id);
         self.navigation.insert(
-            sid.into(),
+            device.into(),
             Burst {
                 target: agent.block_id.clone(),
                 stale,

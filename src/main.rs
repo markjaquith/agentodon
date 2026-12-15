@@ -279,7 +279,7 @@ fn run(args: Args) -> Result<Value> {
             };
             control::request(
                 &client,
-                json!({"command":command,"session":session,"block":args.block}),
+                json!({"command":command,"session":session,"block":args.block,"client":client}),
             )
         }
         _ => bail!("Unsupported command"),

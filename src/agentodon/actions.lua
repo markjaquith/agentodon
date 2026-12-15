@@ -1,4 +1,5 @@
--- The shared tracker owns agent order; every shortcut stays in its caller's session.
+-- The shared tracker owns agent order. Navigation and the switcher reach agents in
+-- every session; the sidebar stays in its caller's session.
 local config = ...
 if type(config) ~= "table" then
 	config = {}
@@ -16,7 +17,9 @@ local function navigate(command)
 		local argv = { binary, "resolve-" .. command }
 		assert(ctx.session_id, "Choose a Rex session for agent navigation")
 		local sid = ctx.session_id
-		local key = sid .. "/" .. (ctx.client_id or "")
+		-- Navigation crosses sessions, so a press made after switching sessions still
+		-- overtakes one from the session it left.
+		local key = ctx.client_id or ""
 		local generation = (navigations[key] or 0) + 1
 		navigations[key] = generation
 		local function current()
@@ -38,7 +41,6 @@ local function navigate(command)
 			return
 		end
 		local target = assert(rex.json.decode(result.stdout))
-		assert(target.session_id == ctx.session_id, "Agent navigation cannot leave this session")
 		if not current() then
 			return
 		end
@@ -46,7 +48,7 @@ local function navigate(command)
 		-- active tab, so it does not stay focused (and titled) on the sidebar.
 		if target.return_block_id then
 			rex.session.focus_block({
-				session_id = target.session_id,
+				session_id = sid,
 				block_id = target.return_block_id,
 			})
 		end

@@ -7,9 +7,10 @@
 Your agent sidebar and switcher for Rex. See which coding agents are working or
 need your attention, and jump to their tabs and panes.
 
-The switcher lists agents from every Rex session on the machine, and choosing one
-in another session switches the app to it. The sidebar and Option-J/K navigation
-stay within the current session. Agentodon never opens another native window.
+The switcher and Option-J/K reach agents in every Rex session on the machine;
+going to an agent in another session switches the app to it. Option-J/K cycles
+through sessions alphabetically by name, then tabs in order. The sidebar stays
+within the current session. Agentodon never opens another native window.
 
 macOS only. An unofficial Rex integration.
 

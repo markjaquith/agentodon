@@ -77,10 +77,16 @@ rex.exec = function(argv)
 	assert(argv[3] == "--session" and argv[4] == "local-session")
 	return {ok = true, stdout = "target"}
 end
-rex.json = {decode = function() return {session_id = "other-session", block_id = "foreign"} end}
-rex.session = {focus_block = function() error("must not focus a foreign agent") end}
-local ok, err = pcall(actions.agents_next.run, {session_id = "local-session"})
-assert(not ok and tostring(err):match("cannot leave this session"))
+-- Navigation follows the next agent into another session.
+rex.json = {decode = function()
+	return {session_id = "other-session", window_id = "w", block_id = "foreign"}
+end}
+local focused, selected
+rex.session = {focus_block = function(args) focused = args; return {} end}
+rex.client = {queue = function(name, args) selected = {name = name, args = args} end}
+actions.agents_next.run({session_id = "local-session"})
+assert(focused.session_id == "other-session" and focused.block_id == "foreign")
+assert(selected.name == "session.select" and selected.args.session_id == "other-session")
 assert(not pcall(actions.agents_next.run, {}))
 ]====],
 	[====[
@@ -104,22 +110,20 @@ rex.exec = function(argv)
 	calls = calls + 1
 	local call = calls
 	if call == 1 then
-		-- Rex runs the next key press while this one waits.
-		actions.agents_next.run({session_id = "s", block_id = "a"})
-		-- Presses in another session do not overtake this one's sibling.
+		-- Rex runs the next key press while this one waits. Navigation crosses
+		-- sessions, so a press from the session it moved to overtakes this one too.
 		actions.agents_next.run({session_id = "other", block_id = "x"})
 	end
 	return {ok = true, stdout = tostring(call)}
 end
 rex.json = {decode = function(value)
-	local sid = value == "3" and "other" or "s"
-	return {session_id = sid, window_id = "w" .. value, block_id = "agent" .. value}
+	return {session_id = "other", window_id = "w" .. value, block_id = "agent" .. value}
 end}
 rex.session = {focus_block = function(args) focused[#focused + 1] = args.block_id; return {} end}
 rex.client = {queue = function(_, args) queued[#queued + 1] = args.window_id end}
 actions.agents_next.run({session_id = "s", block_id = "a"})
-assert(#focused == 2 and focused[1] == "agent2" and focused[2] == "agent3")
-assert(#queued == 2 and queued[1] == "w2" and queued[2] == "w3")
+assert(#focused == 1 and focused[1] == "agent2")
+assert(#queued == 1 and queued[1] == "w2")
 -- Sequential presses are never treated as overtaken.
 focused, queued = {}, {}
 rex.exec = function() return {ok = true, stdout = "4"} end

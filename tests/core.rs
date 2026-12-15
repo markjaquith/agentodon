@@ -158,7 +158,7 @@ fn panes_left_by_an_old_burst_are_reported_truthfully() {
     let mut service = navigation_service(&["a", "b", "c"]);
     assert_eq!(resolve(&mut service, "resolve-next", Some("a")), "b");
     // After the burst, returning to a pane it left navigates from that pane.
-    service.navigation.get_mut("s").unwrap().at -= agentodon::service::BURST;
+    service.navigation.get_mut("").unwrap().at -= agentodon::service::BURST;
     assert_eq!(resolve(&mut service, "resolve-next", Some("a")), "b");
     // A pane outside the burst is never treated as stale.
     assert_eq!(resolve(&mut service, "resolve-next", Some("c")), "a");
@@ -263,4 +263,56 @@ fn subprocess_requests_are_bounded_and_capture_both_output_streams() {
     assert_eq!(result.stdout, b"output\n");
     assert_eq!(result.stderr, b"error\n");
     assert!(process::output(Command::new("sleep").arg("2"), Duration::from_millis(20)).is_err());
+}
+
+#[test]
+fn navigation_crosses_sessions_in_workspace_order() {
+    let mut service = navigation_service(&["a", "b"]);
+    // Session "t" (workspace "Beta") sorts after "s" (workspace "Alpha").
+    service.model.apply(&json!({"type":"session","view":{"session_id":"s","label":"Alpha","revision":2,"active_window_id":"w-a","windows":[
+        {"window_id":"w-a","focused_block_id":"a","layers":[{"blocks":[{"block_id":"a","label":"shell"}]}]},
+        {"window_id":"w-b","focused_block_id":"b","layers":[{"blocks":[{"block_id":"b","label":"shell"}]}]},
+        {"window_id":"w-shell","focused_block_id":"plain","layers":[{"blocks":[{"block_id":"plain","label":"shell"}]}]}
+    ]}}));
+    service.model.apply(&json!({"type":"session","view":{"session_id":"t","label":"Beta","revision":1,"active_window_id":"w-c","windows":[
+        {"window_id":"w-c","focused_block_id":"c","layers":[{"blocks":[{"block_id":"c","label":"shell"}]}]}
+    ]}}));
+    service.model.apply(
+        &json!({"type":"block","session_id":"t","block_id":"c","info":{
+            "process":{"foreground":{"name":"opencode"}},
+            "status":{"records":[{"app":"opencode","state":"idle"}]}
+        }}),
+    );
+    let resolve_in = |service: &mut Service, command: &str, session: &str, block: &str| {
+        service
+            .command(&json!({"command":command,"session":session,"block":block}))
+            .unwrap()
+    };
+    let next = resolve_in(&mut service, "resolve-next", "s", "b");
+    assert_eq!(
+        (next["session_id"].as_str(), next["block_id"].as_str()),
+        (Some("t"), Some("c"))
+    );
+    // Wrapping from the last session returns to the first.
+    service.navigation.clear();
+    assert_eq!(
+        resolve_in(&mut service, "resolve-next", "t", "c")["block_id"],
+        "a"
+    );
+    service.navigation.clear();
+    assert_eq!(
+        resolve_in(&mut service, "resolve-previous", "s", "a")["block_id"],
+        "c"
+    );
+    // From a pane that isn't an agent, the session's own agents come first.
+    service.navigation.clear();
+    assert_eq!(
+        resolve_in(&mut service, "resolve-next", "t", "plain")["block_id"],
+        "c"
+    );
+    service.navigation.clear();
+    assert_eq!(
+        resolve_in(&mut service, "resolve-previous", "s", "plain")["block_id"],
+        "b"
+    );
 }

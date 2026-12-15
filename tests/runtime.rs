@@ -44,13 +44,14 @@ fn service_and_cli_preserve_session_scope_without_api_polling() {
     assert!(result.status.success());
     let agent: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(agent["block_id"], "agent");
+    // Navigation reaches agents in other sessions.
     assert_eq!(
         control::request(
             &sandbox.client,
             json!({"command":"resolve-next","session":"foreign"})
         )
-        .unwrap(),
-        json!(null)
+        .unwrap()["block_id"],
+        "agent"
     );
     let before = sandbox.calls();
     thread::sleep(Duration::from_millis(150));
