@@ -20,8 +20,11 @@ return function(plan)
 	local path = plan.titles_path
 	-- A title must never turn a work pane into an Agentodon-owned sidebar.
 	local excluded = {
-		Agents = true, ["Agents sidebar"] = true, Sidebar = true,
-		["Sidebar slot"] = true, ["Agentodon picker"] = true,
+		Agents = true,
+		["Agents sidebar"] = true,
+		Sidebar = true,
+		["Sidebar slot"] = true,
+		["Agentodon picker"] = true,
 	}
 	for _, bar in ipairs(plan.bars) do
 		for _, label in ipairs(bar.labels or { bar.block.label }) do
@@ -29,7 +32,8 @@ return function(plan)
 		end
 	end
 	local function reserved(label)
-		return excluded[label] or (plan.excluded_labels or {})[label]
+		return excluded[label]
+			or (plan.excluded_labels or {})[label]
 			or label:match("^Agentodon sidebar:")
 	end
 	local owned, focus, cached = {}, {}, {}
@@ -56,11 +60,13 @@ return function(plan)
 		local previous = owned[id]
 		owned[id] = record
 		save()
-		if not rex.call("session.set_" .. kind .. "_label", {
-			session_id = rex.session_id,
-			[kind .. "_id"] = id,
-			label = label,
-		}) then
+		if
+			not rex.call("session.set_" .. kind .. "_label", {
+				session_id = rex.session_id,
+				[kind .. "_id"] = id,
+				label = label,
+			})
+		then
 			owned[id] = previous
 			save()
 		end
