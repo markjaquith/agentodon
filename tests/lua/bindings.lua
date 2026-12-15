@@ -193,7 +193,7 @@ assert(table.concat(command, " ") == "/configured/agentodon picker-ui --session 
 assert(created.layout.block.options.cwd == "/work")
 -- Two work terminals (the sidebar is excluded) in a 200x40 window.
 local bounds = created.bounds
-assert(math.abs(bounds[3] - 60 / 200) < 1e-9 and math.abs(bounds[4] - 11 / 40) < 1e-9)
+assert(math.abs(bounds[3] - 60 / 200) < 1e-9 and math.abs(bounds[4] - 10 / 40) < 1e-9)
 -- An open picker must be checked against the caller's registry, not adopted.
 local base = rex.session.view
 rex.session.view = function(args)
