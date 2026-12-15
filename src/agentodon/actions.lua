@@ -135,7 +135,7 @@ end
 -- Mirrors picker::popup_bounds.
 local function popup_bounds(count, columns, rows)
 	local width = math.min(0.94, 60 / math.max(columns, 1))
-	local height = math.min(0.92, math.max(count + 9, 10) / math.max(rows, 1))
+	local height = math.min(0.92, math.max(count + 8, 10) / math.max(rows, 1))
 	return { (1 - width) / 2, (1 - height) / 2, width, height }
 end
 local function choose(ctx)

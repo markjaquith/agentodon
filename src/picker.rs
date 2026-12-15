@@ -352,7 +352,7 @@ pub fn fzf_arguments(directory: &Path, active: &str, connected: bool) -> Result<
 }
 pub fn popup_bounds(count: usize, columns: f64, rows: f64) -> [f64; 4] {
     let width = 0.94f64.min(60.0 / columns.max(1.0));
-    let height = 0.92f64.min((count + 9).max(10) as f64 / rows.max(1.0));
+    let height = 0.92f64.min((count + 8).max(10) as f64 / rows.max(1.0));
     [(1.0 - width) / 2.0, (1.0 - height) / 2.0, width, height]
 }
 pub fn window_for<'a>(view: &'a Value, block: Option<&str>) -> Option<&'a Value> {
