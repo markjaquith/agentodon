@@ -385,7 +385,13 @@ pub fn layout_rect(node: &Value, block: &str) -> Option<[f64; 4]> {
     }
     None
 }
-pub fn picker_context(rex: &Rex, session: &str, window: &Value) -> Result<(f64, f64, PathBuf)> {
+/// The tab's size in terminal cells, measured from a tiled terminal. A floating pane's
+/// own size can't be used: its title bar and padding are a large share of a small popup.
+fn tab_size<'a>(
+    rex: &Rex,
+    session: &str,
+    window: &'a Value,
+) -> Result<Option<(f64, f64, &'a str)>> {
     let tiled = &window["layers"][0];
     let terminals: Vec<_> = array(&tiled["blocks"])
         .iter()
@@ -397,13 +403,19 @@ pub fn picker_context(rex: &Rex, session: &str, window: &Value) -> Result<(f64, 
         .copied()
         .or_else(|| terminals.first().copied())
     else {
-        return Ok((100.0, 30.0, state::home()));
+        return Ok(None);
     };
     let bid = text(&anchor["block_id"]);
     let size = rex.run(&["block", "call", "-s", session, "-b", bid, "size"])?;
     let area = layout_rect(&tiled["layout"], bid).unwrap_or([0.0, 0.0, 1.0, 1.0]);
     let columns = size["columns"].as_f64().context("Invalid terminal width")? / area[2].max(0.01);
     let rows = size["rows"].as_f64().context("Invalid terminal height")? / area[3].max(0.01);
+    Ok(Some((columns, rows, bid)))
+}
+pub fn picker_context(rex: &Rex, session: &str, window: &Value) -> Result<(f64, f64, PathBuf)> {
+    let Some((columns, rows, bid)) = tab_size(rex, session, window)? else {
+        return Ok((100.0, 30.0, state::home()));
+    };
     let focused = array(&window["layers"])
         .iter()
         .flat_map(|l| array(&l["blocks"]))
@@ -584,10 +596,10 @@ fn register_picker(
     agents: usize,
 ) -> Result<()> {
     let view = rex.api("session.view", Some(session), json!({}))?;
-    let layer = array(&view["windows"])
+    let (window, layer) = array(&view["windows"])
         .iter()
-        .flat_map(|w| array(&w["layers"]))
-        .find(|l| {
+        .flat_map(|w| array(&w["layers"]).iter().map(move |l| (w, l)))
+        .find(|(_, l)| {
             l["kind"] == "floating" && array(&l["blocks"]).iter().any(|b| b["block_id"] == block)
         })
         .context("The picker terminal is no longer in its floating layer")?;
@@ -606,11 +618,9 @@ fn register_picker(
         .iter()
         .filter_map(Value::as_f64)
         .collect();
-    if let ([_, _, width, height], Ok((columns, rows))) =
-        (bounds.as_slice(), crossterm::terminal::size())
+    if let ([_, _, _, height], Some((columns, rows, _))) =
+        (bounds.as_slice(), tab_size(rex, session, window)?)
     {
-        let columns = f64::from(columns) / width.max(0.01);
-        let rows = f64::from(rows) / height.max(0.01);
         let desired = popup_bounds(agents, columns, rows);
         if ((desired[3] - height) * rows).abs() >= 1.0 {
             rex.api(
