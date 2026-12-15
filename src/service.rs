@@ -198,13 +198,13 @@ impl Service {
                 let agent = self.navigate(sid, delta, command["block"].as_str());
                 if kind.starts_with("resolve-") {
                     let mut result = serde_json::to_value(&agent)?;
-                    if let Some(block) = agent.as_ref().and_then(|a| self.return_block(a)) {
+                    if let Some(block) = agent.as_ref().and_then(|a| self.return_block(sid, a)) {
                         result["return_block_id"] = json!(block);
                     }
                     return Ok(result);
                 }
                 if let Some(agent) = &agent {
-                    self.leave_tab(agent);
+                    self.leave_tab(sid, agent);
                     self.rex
                         .focus(agent, command["client"].as_str().unwrap_or(&self.client))?;
                     self.model.view_agent(&agent.session_id, &agent.block_id);
@@ -212,17 +212,20 @@ impl Service {
                 Ok(json!({"block_id":agent.map(|a| a.block_id)}))
             }
             "focus" => {
-                let sid = require_session(session)?;
-                let agent = self
-                    .model
-                    .entries(Some(sid))
-                    .into_iter()
-                    .find(|a| command["block"] == a.block_id)
+                // `session` is where the request came from; the switcher can
+                // choose an agent in any session.
+                let origin = require_session(session)?;
+                let entries = self.model.entries(None);
+                let agent = entries
+                    .iter()
+                    .find(|a| command["block"] == a.block_id && a.session_id == origin)
+                    .or_else(|| entries.iter().find(|a| command["block"] == a.block_id))
+                    .cloned()
                     .context("Agent no longer exists")?;
-                self.leave_tab(&agent);
+                self.leave_tab(origin, &agent);
                 self.rex
                     .focus(&agent, command["client"].as_str().unwrap_or(&self.client))?;
-                self.model.view_agent(sid, &agent.block_id);
+                self.model.view_agent(&agent.session_id, &agent.block_id);
                 Ok(json!({"block_id":agent.block_id}))
             }
             "quit" => {
@@ -270,9 +273,10 @@ impl Service {
         );
         Some(agent)
     }
-    /// See sidebars::return_target. Best effort: navigation proceeds regardless.
-    fn return_block(&self, agent: &crate::model::Agent) -> Option<String> {
-        let sid = &agent.session_id;
+    /// See sidebars::return_target. `sid` is the session being left, which differs from
+    /// the agent's when the switcher crosses sessions. Best effort: navigation proceeds
+    /// regardless.
+    fn return_block(&self, sid: &str, agent: &crate::model::Agent) -> Option<String> {
         let catalog = &self.visibilities.get(sid)?.catalog;
         let view = self.rex.api("session.view", Some(sid), json!({})).ok()?;
         let active = text(&view["active_window_id"]);
@@ -285,13 +289,11 @@ impl Service {
     }
     /// Focusing a pane in the active tab does not change tabs, so this settles the tab
     /// being left without the flash of visiting it later.
-    fn leave_tab(&self, agent: &crate::model::Agent) {
-        if let Some(block) = self.return_block(agent) {
-            let _ = self.rex.api(
-                "session.focus_block",
-                Some(&agent.session_id),
-                json!({"block_id":block}),
-            );
+    fn leave_tab(&self, sid: &str, agent: &crate::model::Agent) {
+        if let Some(block) = self.return_block(sid, agent) {
+            let _ = self
+                .rex
+                .api("session.focus_block", Some(sid), json!({"block_id":block}));
         }
     }
     pub fn run(mut self) -> Result<()> {

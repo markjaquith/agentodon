@@ -7,8 +7,9 @@
 Your agent sidebar and switcher for Rex. See which coding agents are working or
 need your attention, and jump to their tabs and panes.
 
-The sidebar, switcher, and navigation stay within the current session across its
-tabs and panes. Agentodon never switches you to another session or native window.
+The switcher lists agents from every Rex session on the machine, and choosing one
+in another session switches the app to it. The sidebar and Option-J/K navigation
+stay within the current session. Agentodon never opens another native window.
 
 macOS only. An unofficial Rex integration.
 
@@ -71,6 +72,9 @@ In text mode, the sidebar uses Rex's terminal font size.
 
 Click an agent to focus it. In the switcher, use Tab / Shift-Tab to cycle
 Attention, Working, and All; type to filter; Enter to focus; Esc to cancel.
+Working and All list the current session's agents first; Attention is newest
+first. Agents in other sessions show their workspace name, which you can also
+type to filter.
 
 A solid green dot means a completed agent you haven't viewed yet. A hollow green
 dot means idle or already viewed. Three pulsing dots mean the agent is working.

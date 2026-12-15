@@ -73,6 +73,30 @@ fn service_and_cli_preserve_session_scope_without_api_polling() {
             .calls()
             .contains("session.select session_id=s window_id=w")
     );
+    // The switcher may choose an agent in another session; the app switches to it.
+    let before = sandbox.calls().matches("session.select").count();
+    assert_eq!(
+        control::request(
+            &sandbox.client,
+            json!({"command":"focus","session":"foreign","block":"agent"})
+        )
+        .unwrap(),
+        json!({"block_id":"agent"})
+    );
+    assert_eq!(
+        sandbox
+            .calls()
+            .matches("session.select session_id=s window_id=w")
+            .count(),
+        before + 1
+    );
+    assert!(
+        control::request(
+            &sandbox.client,
+            json!({"command":"focus","session":"s","block":"missing"})
+        )
+        .is_err()
+    );
     assert!(control::request(&sandbox.client, json!({"command":"bogus"})).is_err());
 }
 #[test]

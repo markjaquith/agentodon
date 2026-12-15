@@ -2,7 +2,7 @@
 use crate::{
     control::{self, Subscription},
     launcher,
-    model::{State, array, clean, scope_snapshot, text},
+    model::{State, array, clean, text},
     process,
     service::require_session,
     signals::Signals,
@@ -120,9 +120,17 @@ fn checked_fzf(candidate: &Path) -> Result<PathBuf> {
     })
 }
 
-pub fn rows(snapshot: &Value, view: &str, colors: &Palette) -> Result<String> {
+/// Lists agents from every session. The picker's own session comes first; agents in
+/// other sessions are tagged with their workspace, which typing can also match.
+pub fn rows(
+    snapshot: &Value,
+    view: &str,
+    colors: &Palette,
+    session: Option<&str>,
+) -> Result<String> {
     ensure!(VIEWS.contains(&view), "Unknown picker view");
     let mut agents = ui::agents(snapshot);
+    agents.sort_by_key(|a| session.is_some_and(|sid| a.session_id != sid));
     if view == "attention" {
         agents.retain(|a| matches!(a.state, State::Done | State::Blocked));
         agents.sort_by_key(|a| {
@@ -136,13 +144,19 @@ pub fn rows(snapshot: &Value, view: &str, colors: &Palette) -> Result<String> {
         let seq = snapshot["state_changes"][&agent.block_id]
             .as_u64()
             .unwrap_or(0);
+        let elsewhere = if session.is_some_and(|sid| agent.session_id != sid) {
+            format!("\x1b[2m · {}\x1b[0m", clean(&agent.workspace))
+        } else {
+            String::new()
+        };
         result.push_str(&format!(
-            "{}\t{}{}\x1b[0m  \x1b[1m{}\x1b[0m\x1b[2m · \x1b[0m{}\t{}\t{}\n",
+            "{}\t{}{}\x1b[0m  \x1b[1m{}\x1b[0m\x1b[2m · \x1b[0m{}{}\t{}\t{}\n",
             agent.state.name(),
             ui::color(&colors[agent.state.name()], false),
             agent.state.icon(),
             clean(&agent.title()),
             clean(&agent.process),
+            elsewhere,
             seq,
             clean(&agent.block_id)
         ));
@@ -205,8 +219,8 @@ impl Cache {
     pub fn read(&self, name: &str) -> Result<Value> {
         state::read_json(&self.directory.join(name))
     }
+    /// `session` is the picker's own session, listed first; agents from every session appear.
     pub fn initialize(&self, snapshot: Value, client: &str, session: Option<&str>) -> Result<()> {
-        let snapshot = scope_snapshot(snapshot, session);
         {
             let _lock = self.lock()?;
             self.write("meta",&json!({"client":client,"session":session,"active":initial_view(&snapshot),"version":0,"shown":0}).to_string())?;
@@ -233,14 +247,12 @@ impl Cache {
                 .cloned()
                 .unwrap_or(default);
         }
-        let scoped = scope_snapshot(data, meta["session"].as_str());
-        let data = json!({"agents":scoped["agents"],"state_changes":scoped["state_changes"],"connected":scoped["connected"]});
         if data == previous && !force {
             return Ok(());
         }
         let colors = ui::palette();
         for view in VIEWS {
-            self.write(view, &rows(&data, view, &colors)?)?;
+            self.write(view, &rows(&data, view, &colors, meta["session"].as_str())?)?;
             self.write(
                 &format!("header-{view}"),
                 &header(view, data["connected"] == true),
@@ -256,7 +268,7 @@ impl Cache {
                 let _lock = self.lock()?;
                 self.read("meta")?
             };
-            let command = json!({"command":"inspect","session":meta["session"]});
+            let command = json!({"command":"inspect"});
             self.update(&control::request(text(&meta["client"]), command)?, true)?;
         }
         let _lock = self.lock()?;
@@ -474,7 +486,6 @@ pub fn open_picker(
     if active["connected"] != true {
         active = ready_snapshot(client, None)?;
     }
-    active = scope_snapshot(active, Some(session));
     let view = rex.api("session.view", Some(session), json!({}))?;
     let window = window_for(&view, block).context("The picker target tab no longer exists")?;
     for layer in array(&window["layers"]) {
@@ -675,7 +686,7 @@ pub fn run_picker(
             left_picker_tab(&snapshot, session, window, &mut last_active);
         }
         cache.initialize(snapshot.clone(), client, Some(session))?;
-        let active = initial_view(&scope_snapshot(snapshot.clone(), Some(session)));
+        let active = initial_view(&snapshot);
         let mut output = tempfile::tempfile()?;
         let executable = if let Some(path) = fzf {
             path.to_owned()
@@ -700,7 +711,7 @@ pub fn run_picker(
         }
         child = Some(command.spawn()?);
         // fzf is already on screen; finish bookkeeping before handling its exit.
-        let agents = array(&scope_snapshot(snapshot.clone(), Some(session))["agents"]).len();
+        let agents = array(&snapshot["agents"]).len();
         register_picker(rex, session, client, &block, agents)?;
         loop {
             if signals.stopped.load(Ordering::Acquire) {

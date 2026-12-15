@@ -29,7 +29,7 @@ fn snapshot() -> Value {
 #[test]
 fn attention_is_done_and_blocked_sorted_by_recency() {
     let snapshot = snapshot();
-    let rows = picker::rows(&snapshot, "attention", &ui::palette()).unwrap();
+    let rows = picker::rows(&snapshot, "attention", &ui::palette(), Some("s")).unwrap();
     assert_eq!(
         rows.lines()
             .map(|l| l.rsplit('\t').next().unwrap())
@@ -37,20 +37,20 @@ fn attention_is_done_and_blocked_sorted_by_recency() {
         ["3", "1"]
     );
     assert_eq!(
-        picker::rows(&snapshot, "working", &ui::palette())
+        picker::rows(&snapshot, "working", &ui::palette(), Some("s"))
             .unwrap()
             .lines()
             .count(),
         1
     );
     assert_eq!(
-        picker::rows(&snapshot, "all", &ui::palette())
+        picker::rows(&snapshot, "all", &ui::palette(), Some("s"))
             .unwrap()
             .lines()
             .count(),
         4
     );
-    assert!(picker::rows(&snapshot, "bogus", &ui::palette()).is_err());
+    assert!(picker::rows(&snapshot, "bogus", &ui::palette(), Some("s")).is_err());
     assert_eq!(picker::initial_view(&snapshot), "attention");
     let mut working = snapshot.clone();
     working["agents"]
@@ -89,28 +89,35 @@ fn cache_cycles_views_and_periodic_refresh_never_fetches_rex_or_service() {
     assert!(cache.action("bogus", 0).is_err());
 }
 #[test]
-fn cache_preserves_partial_disconnect_and_filters_foreign_agents() {
+fn cache_preserves_partial_disconnect_and_lists_agents_from_every_session() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache {
         directory: dir.path().into(),
     };
     let mut snapshot = snapshot();
     snapshot["agents"][0]["session_id"] = json!("foreign");
+    snapshot["agents"][0]["workspace"] = json!("Elsewhere");
     cache.initialize(snapshot, "test", Some("s")).unwrap();
     assert_eq!(
         cache.read("snapshot").unwrap()["agents"]
             .as_array()
             .unwrap()
             .len(),
-        3
+        4
     );
+    // The picker's own session comes first; other sessions name their workspace.
+    let all = std::fs::read_to_string(dir.path().join("all")).unwrap();
+    let lines: Vec<_> = all.lines().collect();
+    assert_eq!(lines.len(), 4);
+    assert!(lines[3].ends_with("\t1") && lines[3].contains(" · Elsewhere"));
+    assert!(!lines[..3].iter().any(|l| l.contains("Project")));
     cache.update(&json!({"connected":false}), false).unwrap();
     assert_eq!(
         cache.read("snapshot").unwrap()["agents"]
             .as_array()
             .unwrap()
             .len(),
-        3
+        4
     );
     assert!(
         std::fs::read_to_string(dir.path().join("header-all"))
@@ -148,7 +155,7 @@ fn labels_cannot_inject_ansi_tabs_or_newlines() {
     let mut snapshot = snapshot();
     snapshot["agents"][0]["tab"] = json!("evil\x1b[31m\t\nname");
     snapshot["agents"][0]["process"] = json!("pi\t\n");
-    let rows = picker::rows(&snapshot, "all", &ui::palette()).unwrap();
+    let rows = picker::rows(&snapshot, "all", &ui::palette(), Some("s")).unwrap();
     assert_eq!(rows.lines().count(), 4);
     for line in rows.lines() {
         assert_eq!(line.split('\t').count(), 4);
